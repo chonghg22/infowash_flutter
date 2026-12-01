@@ -1,0 +1,79 @@
+# [1 수집 → 2 정리 → 3 비교 → 4 보고] 월 1회 실행해 diff PR 을 연다. DB 에 쓰지 않는다(읽기 전용 anon 키).
+# 승인 = PR 머지 → carwash-apply 워크플로.
+name: carwash-monthly
+
+on:
+  schedule:
+    - cron: "0 1 3 * *"  # 매월 3일 10:00 KST
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "수집 경로 (auto=키 있으면 API, 없으면 전국 CSV)"
+        type: choice
+        options: [auto, api, file]
+        default: auto
+      release:
+        description: "release id (기본: 실행 월 YYYY-MM)"
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: carwash-monthly
+  cancel-in-progress: false
+
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RELEASE: ${{ inputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Release id
+        run: |
+          if [ -z "$RELEASE" ]; then RELEASE=$(TZ=Asia/Seoul date +%Y-%m); fi
+          case "$RELEASE" in *[!0-9A-Za-z._-]*) echo "bad release id"; exit 1;; esac
+          echo "RELEASE=$RELEASE" >> "$GITHUB_ENV"
+          echo "OUT=data/carwash/releases/$RELEASE" >> "$GITHUB_ENV"
+      - name: Collect (개인정보 컬럼 제외)
+        env:
+          DATA_GO_KR_SERVICE_KEY: ${{ secrets.DATA_GO_KR_SERVICE_KEY }}
+        run: python -m pipeline.carwash collect --source "${{ inputs.source || 'auto' }}" --out work/raw.json
+      - name: Export current DB (read only)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: python -m pipeline.carwash export --out work/existing.json --reports-out work/pending_reports.json
+      - name: Diff + report
+        run: |
+          python -m pipeline.carwash diff --raw work/raw.json --existing work/existing.json \
+            --release "$RELEASE" --out-dir "$OUT" --pending work/pending_reports.json \
+            --note "자동 생성: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+      - name: Keep raw snapshot (artifact, 개인정보 제외)
+        uses: actions/upload-artifact@v4
+        with:
+          name: carwash-raw-${{ env.RELEASE }}
+          path: work/
+          retention-days: 90
+      - name: Open / update diff PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BR="carwash-data/$RELEASE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BR"
+          git add "$OUT"
+          git commit -m "data(carwash): $RELEASE 월간 변경 목록"
+          git push -f origin "$BR"
+          if ! gh pr view "$BR" --json number >/dev/null 2>&1; then
+            gh pr create --base main --head "$BR" \
+              --title "data(carwash): $RELEASE 세차장 데이터 변경 목록 (승인 = 머지)" \
+              --body-file "$OUT/report.md"
+          fi
