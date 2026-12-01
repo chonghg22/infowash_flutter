@@ -1,7 +1,7 @@
 name: infowash
 description: 셀프세차장 위치 정보 앱 - 인포워시
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+9
 
 environment:
   sdk: ^3.11.1
