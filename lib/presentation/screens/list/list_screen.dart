@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/analytics/analytics.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../providers/list_provider.dart';
@@ -23,11 +26,31 @@ class ListScreen extends ConsumerStatefulWidget {
 
 class _ListScreenState extends ConsumerState<ListScreen> {
   final _searchController = TextEditingController();
+  Timer? _searchLogTimer;
 
   @override
   void dispose() {
+    _searchLogTimer?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// 측정: 현재 필터 결과 건수(0건/1건 이상)만 보낸다. 검색어·지역명은 보내지 않는다.
+  void _logSearch(String kind) {
+    final count = ref.read(filteredCarWashListProvider).valueOrNull?.length;
+    Analytics.instance.listSearch(kind: kind, count: count);
+  }
+
+  /// 글자마다 보내지 않도록 입력이 1.5초 멈췄을 때 한 번만 보낸다.
+  void _onSearchChanged(String v) {
+    ref
+        .read(listFilterStateProvider.notifier)
+        .update((s) => s.copyWith(searchQuery: v));
+    _searchLogTimer?.cancel();
+    if (v.trim().isEmpty) return;
+    _searchLogTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) _logSearch('text');
+    });
   }
 
   void _selectCity(String? city) {
@@ -37,12 +60,14 @@ class _ListScreenState extends ConsumerState<ListScreen> {
             selectedDistrict: null, // 시 변경 시 구 초기화
           ),
         );
+    if (city != null) _logSearch('city');
   }
 
   void _selectDistrict(String? district) {
     ref.read(listFilterStateProvider.notifier).update(
           (s) => s.copyWith(selectedDistrict: district),
         );
+    if (district != null) _logSearch('district');
   }
 
   void _toggleFacility(String label, bool on) {
@@ -101,9 +126,7 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                 filled: true,
                 fillColor: Colors.white,
               ),
-              onChanged: (v) => ref
-                  .read(listFilterStateProvider.notifier)
-                  .update((s) => s.copyWith(searchQuery: v)),
+              onChanged: _onSearchChanged,
             ),
           ),
 

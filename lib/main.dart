@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'core/analytics/analytics.dart';
 import 'core/constants/app_constants.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
@@ -25,6 +26,9 @@ void main() async {
       authFlowType: AuthFlowType.pkce,
     ),
   );
+
+  // ── 사용 측정(Umami) — 실패해도 앱 시작에 영향 없음 ───────────
+  await Analytics.init();
 
   // ── 로그인 이벤트 직접 리스너 (Riverpod 외부, 타이밍 무관) ────
   Supabase.instance.client.auth.onAuthStateChange.listen((data) async {

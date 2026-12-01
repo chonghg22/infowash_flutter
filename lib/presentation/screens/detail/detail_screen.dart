@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/analytics/analytics.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/car_wash.dart';
@@ -28,7 +29,14 @@ class DetailScreen extends ConsumerStatefulWidget {
 class _DetailScreenState extends ConsumerState<DetailScreen> {
   int _imageIndex = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    Analytics.instance.detailView();
+  }
+
   Future<void> _launchPhone(String phone) async {
+    Analytics.instance.callClick();
     final uri = Uri(scheme: 'tel', path: phone);
     if (await canLaunchUrl(uri)) await launchUrl(uri);
   }
@@ -40,8 +48,10 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     final uri = Uri.parse(naverMapUrl);
 
     if (await canLaunchUrl(uri)) {
+      Analytics.instance.directionsClick('naver_app');
       await launchUrl(uri);
     } else {
+      Analytics.instance.directionsClick('store');
       await launchUrl(
         Uri.parse('market://details?id=com.nhn.android.nmap'),
         mode: LaunchMode.externalApplication,

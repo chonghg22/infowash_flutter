@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../core/analytics/analytics.dart';
 import '../core/constants/app_constants.dart';
 
 // ── LocationNotifier (AsyncNotifier) ─────────────────────────────────────────
@@ -19,24 +20,30 @@ class LocationNotifier extends AsyncNotifier<Position?> {
     // 위치 서비스 활성화 확인
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
+      Analytics.instance.locationPermission('service_off', step: 'already');
       throw const LocationServiceDisabledException();
     }
 
     // 권한 확인 및 요청
     var permission = await Geolocator.checkPermission();
+    var step = 'already';
     if (permission == LocationPermission.denied) {
+      step = 'requested';
       permission = await Geolocator.requestPermission();
     }
 
     if (permission == LocationPermission.denied) {
+      Analytics.instance.locationPermission('denied', step: step);
       throw const PermissionDeniedException('위치 권한이 거부되었습니다.');
     }
     if (permission == LocationPermission.deniedForever) {
       _isDeniedForever = true;
+      Analytics.instance.locationPermission('denied_forever', step: step);
       throw const PermissionDeniedException(
         '위치 권한이 영구적으로 거부되었습니다. 설정에서 직접 허용해주세요.',
       );
     }
+    Analytics.instance.locationPermission('granted', step: step);
 
     // 마지막으로 알려진 위치가 있으면 즉시 반환 후 백그라운드에서 고정밀 업데이트
     final lastKnown = await Geolocator.getLastKnownPosition();

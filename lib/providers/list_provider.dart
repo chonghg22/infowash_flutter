@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/app_constants.dart';
+import '../core/utils/region.dart';
 import '../data/models/car_wash.dart';
 import 'car_wash_provider.dart';
 import 'location_provider.dart';
@@ -53,19 +54,10 @@ final allCarWashListProvider = FutureProvider<List<CarWash>>((ref) async {
   return repo.getAllCarWashes(lat: lat, lng: lng);
 });
 
-// ── 주소에서 시/도 추출 ────────────────────────────────────────────────────────
-String? _extractCity(CarWash cw) {
-  final addr = (cw.roadAddress ?? cw.address).trim();
-  final parts = addr.split(' ');
-  return parts.isNotEmpty ? parts[0] : null;
-}
+// ── 주소에서 시/도(칩 이름) · 구/군/시 추출 ───────────────────────────────────
+String? _extractCity(CarWash cw) => regionOf(cw).city;
 
-// ── 주소에서 구/군/시 추출 ─────────────────────────────────────────────────────
-String? _extractDistrict(CarWash cw) {
-  final addr = (cw.roadAddress ?? cw.address).trim();
-  final parts = addr.split(' ');
-  return parts.length >= 2 ? parts[1] : null;
-}
+String? _extractDistrict(CarWash cw) => regionOf(cw).district;
 
 // ── 선택된 시에 해당하는 구/군 목록 (DB 기반 동적 생성) ───────────────────────
 final districtListProvider =

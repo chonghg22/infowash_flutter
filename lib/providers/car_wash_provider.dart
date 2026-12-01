@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../core/analytics/analytics.dart';
 import '../data/models/car_wash.dart';
 import '../data/repositories/car_wash_repository.dart';
 import 'location_provider.dart';
@@ -111,6 +112,7 @@ class _MapNearbyNotifier extends AsyncNotifier<List<CarWash>> {
         .map((e) => CarWash.fromJson(e as Map<String, dynamic>))
         .toList();
 
+    Analytics.instance.mapResults(result.length);
     _cache = result;
     _cacheLat = lat;
     _cacheLng = lng;
