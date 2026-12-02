@@ -5,6 +5,8 @@ on:
     paths:
       - "pipeline/**"
       - "supabase/migrations/20261201000000_carwash_pipeline.sql"
+      - "supabase/migrations/20261202000000_carwash_merge_fix.sql"
+      - "data/carwash/dedupe/**"
       - ".github/workflows/carwash-*.yml"
   workflow_dispatch:
 
