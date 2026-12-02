@@ -12,6 +12,7 @@ import '../../../data/models/car_wash.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/car_wash_provider.dart';
 import '../../../providers/location_provider.dart';
+import '../../../core/router/app_router.dart';
 import '../auth/login_screen.dart';
 import '../../widgets/data_release_badge.dart';
 
@@ -563,7 +564,31 @@ class _AuthButton extends ConsumerWidget {
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16)),
                 title: Text('$nickname님 안녕하세요!'),
-                content: const Text('로그아웃 하시겠습니까?'),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('로그아웃 하시겠습니까?'),
+                    const SizedBox(height: 16),
+                    InkWell(
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        context.push(AppRoutes.accountDelete);
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 4),
+                        child: Text(
+                          '계정 삭제',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: AppTheme.textSecondary,
+                            decoration: TextDecoration.underline,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.pop(ctx),

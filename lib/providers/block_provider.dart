@@ -24,6 +24,13 @@ class BlockListNotifier extends StateNotifier<List<String>> {
     await prefs.setStringList(_key, newState);
   }
 
+  /// 계정 삭제 시 이 기기에 저장된 차단 목록을 지운다.
+  Future<void> clear() async {
+    state = [];
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_key);
+  }
+
   bool isBlocked(String userId) => state.contains(userId);
 }
 
