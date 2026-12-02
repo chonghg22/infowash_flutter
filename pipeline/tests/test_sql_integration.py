@@ -2,11 +2,13 @@
 import json
 import os
 import subprocess
+import tempfile
 import unittest
 
 from pipeline.carwash.apply import rpc_payload
 from pipeline.carwash.diff import compute_plan
 from pipeline.carwash.normalize import normalize_all
+from pipeline.carwash.prep import dedupe_apply_sql, dedupe_rollback_sql
 
 DSN = os.environ.get("PG_DSN")
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -209,6 +211,43 @@ class SqlIntegrationTest(unittest.TestCase):
                            f"from infowash.car_wash where id in ('{k}','{k2}') order by id"), "ACTIVE0true\nACTIVE0true")
         self.assertEqual(q("select count(*) from infowash.car_wash where status='ACTIVE' and external_id in ('D','D2')"), "0")
         self.assertEqual(q(f"select count(*) from infowash.review where car_wash_id='{k}'"), "1")
+
+    def test_dedupe_apply_and_rollback_scripts(self):
+        """prep-dedupe --tier1 이 만드는 apply.sql(백업 포함)·rollback.sql 을 그대로 실행."""
+        ids = [f"00000000-0000-0000-0000-0000000000d{i}" for i in range(1, 5)]
+        q(f"insert into infowash.car_wash (id,name,address,lat,lng,source,external_id,kakao_id) values "
+          f"('{ids[0]}','가셀프','x',37.5,127,'PUBLIC','A',null),('{ids[1]}','가셀프','x',37.5,127,'KAKAO',null,'k1'),"
+          f"('{ids[2]}','나셀프','x',37.6,127,'PUBLIC','B',null),('{ids[3]}','나셀프','x',37.6,127,'PUBLIC','C',null)")
+        q(f"insert into infowash.review (car_wash_id, content) values ('{ids[1]}', 'r')")
+        pairs = [dict(keep_id=ids[0], drop_id=ids[1]), dict(keep_id=ids[2], drop_id=ids[3])]
+        q("drop schema if exists infowash_backup cascade")
+        path = os.path.join(tempfile.mkdtemp(), "dedupe.sql")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(dedupe_apply_sql(pairs, batch="it", backup_suffix="it"))
+        out = json.loads(psql(file=path).splitlines()[-1])
+        self.assertEqual((out["merged"], out["reviews"], out["active"]), (2, 1, 2))
+        self.assertEqual(q("select count(*) from infowash_backup.car_wash_it"), "4")
+        self.assertEqual(q(f"select car_wash_id from infowash_backup.review_it"), ids[1])
+        self.assertEqual(q(f"select kakao_id from infowash.car_wash where id='{ids[0]}'"), "k1")
+        with self.assertRaises(subprocess.CalledProcessError):  # 두 번 적용 금지(백업 테이블 존재)
+            psql(file=path)
+
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(dedupe_rollback_sql(batch="it"))
+        psql(file=path)
+        self.assertEqual(q("select string_agg(status || coalesce(kakao_id, '-'), ',' order by id) from infowash.car_wash"),
+                         "ACTIVE-,ACTIVEk1,ACTIVE-,ACTIVE-")
+        self.assertEqual(q(f"select count(*) from infowash.review where car_wash_id='{ids[1]}'"), "1")
+
+        # 대상 중 하나라도 ACTIVE 가 아니면 아무것도 안 바뀜
+        q(f"update infowash.car_wash set status='EXCLUDED' where id='{ids[3]}'")
+        q("drop schema infowash_backup cascade")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(dedupe_apply_sql(pairs, batch="it2", backup_suffix="it2"))
+        with self.assertRaises(subprocess.CalledProcessError):
+            psql(file=path)
+        self.assertEqual(q("select count(*) from infowash.car_wash where status='MERGED'"), "0")
+        self.assertEqual(q("select count(*) from information_schema.tables where table_schema='infowash_backup'"), "0")
 
     def test_status_constraint(self):
         with self.assertRaises(subprocess.CalledProcessError):

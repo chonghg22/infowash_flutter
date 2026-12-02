@@ -4,7 +4,7 @@ import unittest
 from pipeline.carwash.apply import PlanError, rpc_payload, set_decisions, validate_plan
 from pipeline.carwash.diff import DiffGuardError, Options, compute_plan
 from pipeline.carwash.normalize import normalize_all
-from pipeline.carwash.prep import backfill, find_duplicates
+from pipeline.carwash.prep import backfill, classify_tier1, dedupe_apply_sql, find_duplicates, road_key
 from pipeline.carwash.report import render_markdown
 
 
@@ -241,6 +241,46 @@ class MergedRowsTest(unittest.TestCase):
         self.assertEqual([a for a in p["actions"] if a["car_wash_id"] == "d"], [])
         (a,) = [a for a in p["actions"] if a["external_id"] == "D2"]
         self.assertEqual((a["op"], a["decision"], a["duplicate_of"]), ("insert", "hold", "k"))
+
+
+class Tier1Test(unittest.TestCase):
+    def test_road_key(self):
+        self.assertEqual(road_key("부산광역시 동래구 여고로 129(사직동)"), "여고로 129")
+        self.assertEqual(road_key("부산 동래구 여고로 129"), "여고로 129")
+        self.assertEqual(road_key("경기 용인시 기흥구 포은대로512번길 26 (보정동)"), "포은대로512번길 26")
+        self.assertIsNone(road_key("경기도 화성시 향남읍 화리현리 230-14"))
+
+    def test_classify(self):
+        ex = [
+            row("p1", "A", "가나셀프", 37.5, 127.0), row("k1", None, "가나셀프세차장", 37.5001, 127.0, source="KAKAO"),
+            # 0m, 상호 다름, 도로명 같음 → 1차
+            row("p2", "B", "블루셀프", 37.6, 127.0, road_address="울산 장검1길 11"),
+            row("p3", "C", "블루24시", 37.6, 127.0, road_address="울산광역시 장검1길 11"),
+            # 0m, 상호 다름, 도로명 다름 → 보류
+            row("p4", "D", "세진셀프", 37.7, 127.0, road_address="온산로 352"),
+            row("p5", "E", "행복세진셀프", 37.7, 127.0, road_address="상남길 65-18"),
+            # 30m, 상호 다름, 전화 같음 → 1차
+            row("p6", "F", "용산셀프", 37.8, 127.0, phone="02-111-2222"),
+            row("k6", None, "용산 더워시점", 37.80027, 127.0, source="KAKAO", phone="021112222"),
+            # 30m, 상호 다름(유사), 전화 다름 → 보류
+            row("p7", "G", "대림셀프", 37.9, 127.0), row("k7", None, "대림24시셀프", 37.90027, 127.0, source="KAKAO"),
+        ]
+        pairs = [
+            dict(keep_id=a, drop_id=b, distance_m=dist, confidence="high")
+            for a, b, dist in (("p1", "k1", 11.1), ("p2", "p3", 0.0), ("p4", "p5", 0.0), ("p6", "k6", 30.0),
+                               ("p7", "k7", 30.0))
+        ]
+        got = {p["keep_id"]: (p["tier"], p["basis"]) for p in classify_tier1(pairs, ex)}
+        self.assertEqual(got, {"p1": ("1차", "상호 일치"), "p2": ("1차", "0m"), "p4": ("보류", "0m"),
+                               "p6": ("1차", "전화 일치"), "p7": ("보류", "")})
+        review = classify_tier1([dict(pairs[0], confidence="review")], ex)[0]
+        self.assertEqual((review["tier"], review["hold_reason"]), ("보류", "high 아님"))
+        sql = dedupe_apply_sql([p for p in classify_tier1(pairs, ex) if p["tier"] == "1차"],
+                               batch="b1", backup_suffix="b1")
+        self.assertIn("create table infowash_backup.review_b1", sql)
+        self.assertIn("if v <> 3 then", sql)
+        with self.assertRaises(ValueError):
+            dedupe_apply_sql([], batch="b", backup_suffix="b")
 
 
 if __name__ == "__main__":
