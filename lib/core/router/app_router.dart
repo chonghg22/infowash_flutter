@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../presentation/screens/account/account_delete_screen.dart';
 import '../../presentation/screens/auth/login_screen.dart';
 import '../../presentation/screens/detail/detail_screen.dart';
 import '../../presentation/screens/favorite/favorite_screen.dart';
@@ -27,6 +28,7 @@ class AppRoutes {
   static const favorite = '/favorite';
   static const report = '/report';
   static const review = '/review/:id';
+  static const accountDelete = '/account/delete';
 
   static String detailPath(String id) => '/detail/$id';
   static String reviewPath(String id) => '/review/$id';
@@ -78,6 +80,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       // /review/* 는 로그인 필요
       if (path.startsWith('/review') && !isLoggedIn) return AppRoutes.login;
+      // 계정 삭제는 로그인 필요. 삭제 완료로 로그아웃되면 홈으로 보낸다.
+      if (path == AppRoutes.accountDelete && !isLoggedIn) return AppRoutes.home;
       // 로그인 상태에서 /login 페이지 → 홈으로
       if (path == AppRoutes.login && isLoggedIn) return AppRoutes.home;
       return null;
@@ -113,6 +117,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           final id = state.pathParameters['id']!;
           return ReviewScreen(carWashId: id);
         },
+      ),
+
+      // 계정 삭제 — 로그인 필요
+      GoRoute(
+        path: AppRoutes.accountDelete,
+        builder: (context, state) => const AccountDeleteScreen(),
       ),
 
       // Report (full-screen, no bottom nav) — 비로그인 허용

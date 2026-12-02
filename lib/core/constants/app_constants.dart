@@ -12,6 +12,10 @@ class AppConstants {
   // ── Naver Map ─────────────────────────────────────────────────
   static const String naverMapClientId = String.fromEnvironment('NAVER_MAP_CLIENT_ID');
 
+  // ── 계정 삭제 웹 안내(Play 데이터 삭제 URL) ──────────────────
+  static const String accountDeletionUrl =
+      'https://github.com/chonghg22/infowash_flutter/blob/main/ACCOUNT_DELETION.md';
+
   // ── Google AdMob ──────────────────────────────────────────────
   static const String admobAppId =
       'ca-app-pub-XXXXXXXXXXXXXXXX~XXXXXXXXXX';
