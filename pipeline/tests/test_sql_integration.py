@@ -146,7 +146,7 @@ class SqlIntegrationTest(unittest.TestCase):
         # 빈 칸만 채움: phone·kakao_id·place_url·has_vacuum 은 채우고 open_hours·external_id·상호는 keep 값 유지
         self.assertEqual(q(f"select concat_ws('|', name, external_id, phone, has_vacuum, kakao_id, place_url, open_hours) "
                            f"from infowash.car_wash where id='{k}'"),
-                         "가셀프|A|02-1-2|true|kk1|http://p/kk1|09:00~18:00")
+                         "가셀프|A|02-1-2|t|kk1|http://p/kk1|09:00~18:00")
         self.assertEqual(q(f"select count(*) from infowash.favorite where car_wash_id='{k}'"), "2")
         self.assertEqual(q(f"select count(*) from infowash.review where car_wash_id='{k}'"), "1")
         self.assertEqual(q(f"select count(*) from infowash.report where car_wash_id='{k}'"), "1")
@@ -159,7 +159,7 @@ class SqlIntegrationTest(unittest.TestCase):
         self.assertEqual(q(f"select concat_ws('|', status, coalesce(merged_into::text,'-'), kakao_id) "
                            f"from infowash.car_wash where id='{d}'"), "ACTIVE|-|kk1")
         self.assertEqual(q(f"select concat_ws('|', coalesce(phone,'-'), has_vacuum, coalesce(kakao_id,'-'), open_hours) "
-                           f"from infowash.car_wash where id='{k}'"), "-|false|-|09:00~18:00")
+                           f"from infowash.car_wash where id='{k}'"), "-|f|-|09:00~18:00")
         self.assertEqual(q(f"select count(*) from infowash.favorite where car_wash_id='{d}'"), "2")
         self.assertEqual(q(f"select count(*) from infowash.favorite where car_wash_id='{k}'"), "1")
         self.assertEqual(q(f"select count(*) from infowash.review where car_wash_id='{d}'"), "1")
