@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/models/car_wash.dart';
+import 'data_release_badge.dart';
 
 class CarWashCard extends StatelessWidget {
   const CarWashCard({
@@ -13,7 +14,6 @@ class CarWashCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isActive = carWash.status == 'ACTIVE';
     final firstImage =
         carWash.images.isNotEmpty ? carWash.images.first : null;
 
@@ -60,7 +60,7 @@ class CarWashCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      _StatusBadge(isActive: isActive),
+                      const DataReleaseBadge(),
                     ],
                   ),
                   const SizedBox(height: 4),
@@ -138,29 +138,6 @@ class _PlaceholderThumbnail extends StatelessWidget {
   }
 }
 
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.isActive});
-  final bool isActive;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: isActive ? Colors.green.shade50 : Colors.grey.shade100,
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(
-        isActive ? '운영중' : '운영종료',
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-          color: isActive ? Colors.green.shade700 : AppTheme.textSecondary,
-        ),
-      ),
-    );
-  }
-}
 
 class _MiniTag extends StatelessWidget {
   const _MiniTag(this.label);

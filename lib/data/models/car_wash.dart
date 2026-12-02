@@ -1,3 +1,5 @@
+// ignore_for_file: invalid_annotation_target
+
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 part 'car_wash.freezed.dart';
@@ -5,6 +7,9 @@ part 'car_wash.g.dart';
 
 @freezed
 class CarWash with _$CarWash {
+  // DB(infowash.car_wash)·RPC 응답 컬럼은 snake_case(road_address, open_hours,
+  // has_vacuum, distance_m ...)이므로 JSON 키를 snake_case로 매핑한다.
+  @JsonSerializable(fieldRename: FieldRename.snake)
   const factory CarWash({
     // ── 기본 정보 ──────────────────────────────────────────────
     required String id,
@@ -39,10 +44,16 @@ class CarWash with _$CarWash {
     DateTime? createdAt,
     DateTime? updatedAt,
 
-    // ── nearby-carwash Edge Function 응답 추가 필드 ────────────
+    // ── RPC get_nearby_car_washes 응답 추가 필드(distance_m) ─────
     double? distanceM,  // 요청 위치로부터의 거리(미터)
   }) = _CarWash;
 
   factory CarWash.fromJson(Map<String, dynamic> json) =>
       _$CarWashFromJson(json);
+}
+
+extension CarWashFacilities on CarWash {
+  /// 편의시설 정보가 하나라도 있는지(전부 false면 상세에서 칸을 숨긴다)
+  bool get hasAnyFacility =>
+      hasVacuum || hasAirGun || hasMatWash || hasToilet || hasWaiting;
 }

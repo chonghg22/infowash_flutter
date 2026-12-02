@@ -36,21 +36,56 @@ class CarWashRepository {
         .toList();
   }
 
+  /// PostgREST 한 번 응답 상한(Supabase 기본 max rows = 1,000)
+  static const pageSize = 1000;
+
+  /// [fetchPage]를 Range(from..to) 단위로 불러 빈 페이지가 나올 때까지 모은다.
+  ///
+  /// 서버 max rows가 [pageSize]보다 작게 설정돼 있어도 놓치지 않도록
+  /// 요청한 크기가 아니라 실제로 받은 행 수만큼 전진한다.
+  static Future<List<Map<String, dynamic>>> readAllPages(
+    Future<List<dynamic>> Function(int from, int to) fetchPage, {
+    int pageSize = pageSize,
+  }) async {
+    final rows = <Map<String, dynamic>>[];
+    var from = 0;
+    while (true) {
+      final page = await fetchPage(from, from + pageSize - 1);
+      if (page.isEmpty) break;
+      rows.addAll(page.cast<Map<String, dynamic>>());
+      from += page.length;
+    }
+    return rows;
+  }
+
+  /// status=ACTIVE 전체 행 — 1,000행 상한을 넘어 끝까지 읽는다.
+  ///
+  /// 정렬에 id를 보조 키로 넣어 페이지 경계에서 행이 빠지거나 겹치지 않게 한다.
+  Future<List<CarWash>> fetchAllActive() async {
+    final rows = await readAllPages((from, to) async {
+      final data = await _client
+          .schema(_schema)
+          .from(_table)
+          .select()
+          .eq('status', 'ACTIVE')
+          .order('created_at', ascending: false)
+          .order('id', ascending: true)
+          .range(from, to);
+      return data as List<dynamic>;
+    });
+    final seen = <String>{};
+    return [
+      for (final row in rows)
+        if (seen.add(row['id'] as String)) CarWash.fromJson(row),
+    ];
+  }
+
   /// 전체 세차장 조회 + 클라이언트 거리 계산 및 정렬
   Future<List<CarWash>> getAllCarWashes({
     required double lat,
     required double lng,
   }) async {
-    final data = await _client
-        .schema(_schema)
-        .from(_table)
-        .select()
-        .eq('status', 'ACTIVE')
-        .order('created_at', ascending: false);
-
-    final list = (data as List<dynamic>)
-        .map((e) => CarWash.fromJson(e as Map<String, dynamic>))
-        .toList();
+    final list = await fetchAllActive();
 
     final withDistance = list.map((cw) {
       final distM = Geolocator.distanceBetween(lat, lng, cw.lat, cw.lng);

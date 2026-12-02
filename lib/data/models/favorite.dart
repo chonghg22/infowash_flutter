@@ -1,3 +1,5 @@
+// ignore_for_file: invalid_annotation_target
+
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 part 'favorite.freezed.dart';
@@ -5,6 +7,8 @@ part 'favorite.g.dart';
 
 @freezed
 class Favorite with _$Favorite {
+  // DB 컬럼(user_id, car_wash_id, created_at)은 snake_case
+  @JsonSerializable(fieldRename: FieldRename.snake)
   const factory Favorite({
     required String id,
     required String userId,

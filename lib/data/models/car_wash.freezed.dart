@@ -392,7 +392,7 @@ class __$$CarWashImplCopyWithImpl<$Res>
 }
 
 /// @nodoc
-@JsonSerializable()
+@JsonSerializable(fieldRename: FieldRename.snake)
 class _$CarWashImpl implements _CarWash {
   const _$CarWashImpl({
     required this.id,

@@ -9,23 +9,23 @@ part of 'favorite.dart';
 _$FavoriteImpl _$$FavoriteImplFromJson(Map<String, dynamic> json) =>
     _$FavoriteImpl(
       id: json['id'] as String,
-      userId: json['userId'] as String,
-      carWashId: json['carWashId'] as String,
-      createdAt: json['createdAt'] == null
+      userId: json['user_id'] as String,
+      carWashId: json['car_wash_id'] as String,
+      createdAt: json['created_at'] == null
           ? null
-          : DateTime.parse(json['createdAt'] as String),
-      carWash: json['carWash'] == null
+          : DateTime.parse(json['created_at'] as String),
+      carWash: json['car_wash'] == null
           ? null
-          : CarWashSummary.fromJson(json['carWash'] as Map<String, dynamic>),
+          : CarWashSummary.fromJson(json['car_wash'] as Map<String, dynamic>),
     );
 
 Map<String, dynamic> _$$FavoriteImplToJson(_$FavoriteImpl instance) =>
     <String, dynamic>{
       'id': instance.id,
-      'userId': instance.userId,
-      'carWashId': instance.carWashId,
-      'createdAt': instance.createdAt?.toIso8601String(),
-      'carWash': instance.carWash,
+      'user_id': instance.userId,
+      'car_wash_id': instance.carWashId,
+      'created_at': instance.createdAt?.toIso8601String(),
+      'car_wash': instance.carWash,
     };
 
 _$CarWashSummaryImpl _$$CarWashSummaryImplFromJson(Map<String, dynamic> json) =>

@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/analytics/analytics.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../providers/list_provider.dart';
@@ -9,10 +12,8 @@ import '../../widgets/car_wash_card.dart';
 
 const _cityChips = [
   '서울', '부산', '대구', '인천', '광주', '대전', '울산',
-  '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주',
+  '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주',
 ];
-
-const _facilityFilters = ['영업중', '진공청소기', '에어건', '매트세척기'];
 
 class ListScreen extends ConsumerStatefulWidget {
   const ListScreen({super.key});
@@ -23,11 +24,31 @@ class ListScreen extends ConsumerStatefulWidget {
 
 class _ListScreenState extends ConsumerState<ListScreen> {
   final _searchController = TextEditingController();
+  Timer? _searchLogTimer;
 
   @override
   void dispose() {
+    _searchLogTimer?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// 측정: 현재 필터 결과 건수(0건/1건 이상)만 보낸다. 검색어·지역명은 보내지 않는다.
+  void _logSearch(String kind) {
+    final count = ref.read(filteredCarWashListProvider).valueOrNull?.length;
+    Analytics.instance.listSearch(kind: kind, count: count);
+  }
+
+  /// 글자마다 보내지 않도록 입력이 1.5초 멈췄을 때 한 번만 보낸다.
+  void _onSearchChanged(String v) {
+    ref
+        .read(listFilterStateProvider.notifier)
+        .update((s) => s.copyWith(searchQuery: v));
+    _searchLogTimer?.cancel();
+    if (v.trim().isEmpty) return;
+    _searchLogTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) _logSearch('text');
+    });
   }
 
   void _selectCity(String? city) {
@@ -37,21 +58,16 @@ class _ListScreenState extends ConsumerState<ListScreen> {
             selectedDistrict: null, // 시 변경 시 구 초기화
           ),
         );
+    if (city != null) _logSearch('city');
   }
 
   void _selectDistrict(String? district) {
     ref.read(listFilterStateProvider.notifier).update(
           (s) => s.copyWith(selectedDistrict: district),
         );
+    if (district != null) _logSearch('district');
   }
 
-  void _toggleFacility(String label, bool on) {
-    ref.read(listFilterStateProvider.notifier).update((s) {
-      final next = Set<String>.from(s.facilityFilters);
-      on ? next.add(label) : next.remove(label);
-      return s.copyWith(facilityFilters: next);
-    });
-  }
 
   void _resetAll() {
     _searchController.clear();
@@ -101,9 +117,7 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                 filled: true,
                 fillColor: Colors.white,
               ),
-              onChanged: (v) => ref
-                  .read(listFilterStateProvider.notifier)
-                  .update((s) => s.copyWith(searchQuery: v)),
+              onChanged: _onSearchChanged,
             ),
           ),
 
@@ -178,40 +192,6 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                   ),
           ),
 
-          // ── 편의시설 필터 칩 ─────────────────────────────────────
-          SizedBox(
-            height: 44,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 16, vertical: 6),
-              children: _facilityFilters.map((label) {
-                final selected =
-                    filter.facilityFilters.contains(label);
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: FilterChip(
-                    label: Text(label),
-                    selected: selected,
-                    onSelected: (on) => _toggleFacility(label, on),
-                    selectedColor:
-                        AppTheme.primary.withValues(alpha: 0.12),
-                    checkmarkColor: AppTheme.primary,
-                    labelStyle: TextStyle(
-                      color: selected
-                          ? AppTheme.primary
-                          : AppTheme.textSecondary,
-                      fontWeight: selected
-                          ? FontWeight.w600
-                          : FontWeight.normal,
-                      fontSize: 13,
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-
           const Divider(height: 1),
 
           // ── 결과 수 + 현재 선택 지역 표시 ───────────────────────
@@ -231,7 +211,6 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                     ),
                   ),
                   if (filter.selectedCity != null ||
-                      filter.facilityFilters.isNotEmpty ||
                       filter.searchQuery.isNotEmpty)
                     GestureDetector(
                       onTap: _resetAll,
