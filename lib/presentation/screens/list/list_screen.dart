@@ -12,10 +12,8 @@ import '../../widgets/car_wash_card.dart';
 
 const _cityChips = [
   '서울', '부산', '대구', '인천', '광주', '대전', '울산',
-  '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주',
+  '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주',
 ];
-
-const _facilityFilters = ['영업중', '진공청소기', '에어건', '매트세척기'];
 
 class ListScreen extends ConsumerStatefulWidget {
   const ListScreen({super.key});
@@ -70,13 +68,6 @@ class _ListScreenState extends ConsumerState<ListScreen> {
     if (district != null) _logSearch('district');
   }
 
-  void _toggleFacility(String label, bool on) {
-    ref.read(listFilterStateProvider.notifier).update((s) {
-      final next = Set<String>.from(s.facilityFilters);
-      on ? next.add(label) : next.remove(label);
-      return s.copyWith(facilityFilters: next);
-    });
-  }
 
   void _resetAll() {
     _searchController.clear();
@@ -201,40 +192,6 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                   ),
           ),
 
-          // ── 편의시설 필터 칩 ─────────────────────────────────────
-          SizedBox(
-            height: 44,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 16, vertical: 6),
-              children: _facilityFilters.map((label) {
-                final selected =
-                    filter.facilityFilters.contains(label);
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: FilterChip(
-                    label: Text(label),
-                    selected: selected,
-                    onSelected: (on) => _toggleFacility(label, on),
-                    selectedColor:
-                        AppTheme.primary.withValues(alpha: 0.12),
-                    checkmarkColor: AppTheme.primary,
-                    labelStyle: TextStyle(
-                      color: selected
-                          ? AppTheme.primary
-                          : AppTheme.textSecondary,
-                      fontWeight: selected
-                          ? FontWeight.w600
-                          : FontWeight.normal,
-                      fontSize: 13,
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-
           const Divider(height: 1),
 
           // ── 결과 수 + 현재 선택 지역 표시 ───────────────────────
@@ -254,7 +211,6 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                     ),
                   ),
                   if (filter.selectedCity != null ||
-                      filter.facilityFilters.isNotEmpty ||
                       filter.searchQuery.isNotEmpty)
                     GestureDetector(
                       onTap: _resetAll,

@@ -51,3 +51,9 @@ class CarWash with _$CarWash {
   factory CarWash.fromJson(Map<String, dynamic> json) =>
       _$CarWashFromJson(json);
 }
+
+extension CarWashFacilities on CarWash {
+  /// 편의시설 정보가 하나라도 있는지(전부 false면 상세에서 칸을 숨긴다)
+  bool get hasAnyFacility =>
+      hasVacuum || hasAirGun || hasMatWash || hasToilet || hasWaiting;
+}

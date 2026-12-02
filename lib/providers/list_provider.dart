@@ -10,26 +10,22 @@ import 'location_provider.dart';
 class ListFilterState {
   const ListFilterState({
     this.searchQuery = '',
-    this.facilityFilters = const {},
     this.selectedCity,
     this.selectedDistrict,
   });
 
   final String searchQuery;
-  final Set<String> facilityFilters;
   final String? selectedCity;
   final String? selectedDistrict;
 
   ListFilterState copyWith({
     String? searchQuery,
-    Set<String>? facilityFilters,
     // null을 명시적으로 설정할 수 있도록 Object? 패턴 사용
     Object? selectedCity = _sentinel,
     Object? selectedDistrict = _sentinel,
   }) {
     return ListFilterState(
       searchQuery: searchQuery ?? this.searchQuery,
-      facilityFilters: facilityFilters ?? this.facilityFilters,
       selectedCity: identical(selectedCity, _sentinel)
           ? this.selectedCity
           : selectedCity as String?,
@@ -106,24 +102,6 @@ final filteredCarWashListProvider =
         return c.address.toLowerCase().contains(q) ||
             (c.roadAddress?.toLowerCase().contains(q) ?? false) ||
             c.name.toLowerCase().contains(q);
-      }).toList();
-    }
-
-    // 편의시설 필터
-    for (final f in filter.facilityFilters) {
-      result = result.where((c) {
-        switch (f) {
-          case '영업중':
-            return c.status == 'ACTIVE';
-          case '진공청소기':
-            return c.hasVacuum;
-          case '에어건':
-            return c.hasAirGun;
-          case '매트세척기':
-            return c.hasMatWash;
-          default:
-            return true;
-        }
       }).toList();
     }
 

@@ -16,6 +16,7 @@ import '../../../providers/car_wash_provider.dart';
 import '../../../providers/detail_provider.dart';
 import '../../../providers/favorite_provider.dart';
 import '../auth/login_screen.dart';
+import '../../widgets/data_release_badge.dart';
 
 class DetailScreen extends ConsumerStatefulWidget {
   const DetailScreen({super.key, required this.id});
@@ -187,8 +188,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                                       .headlineSmall,
                                 ),
                               ),
-                              _StatusBadge(
-                                  isActive: carWash.status == 'ACTIVE'),
+                              const DataReleaseBadge(large: true),
                             ],
                           ),
                           const SizedBox(height: 16),
@@ -236,7 +236,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                           const Divider(),
                           const SizedBox(height: 16),
 
-                          // ── 편의시설 아이콘 행 ─────────────────────
+                          // ── 편의시설 아이콘 행 — 정보가 하나도 없으면 칸 숨김
+                          if (carWash.hasAnyFacility) ...[
                           Text(
                             '편의시설',
                             style: Theme.of(context).textTheme.titleMedium,
@@ -275,6 +276,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                           const SizedBox(height: 20),
                           const Divider(),
                           const SizedBox(height: 16),
+                          ],
 
                           // ── 리뷰 섹션 ──────────────────────────────
                           Row(
@@ -394,30 +396,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   }
 }
 
-// ── 영업상태 배지 ──────────────────────────────────────────────────────────────
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.isActive});
-  final bool isActive;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: isActive ? Colors.green.shade50 : Colors.grey.shade100,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        isActive ? '운영중' : '운영종료',
-        style: TextStyle(
-          color: isActive ? Colors.green.shade700 : AppTheme.textSecondary,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-}
 
 // ── 정보 행 ────────────────────────────────────────────────────────────────────
 class _InfoRow extends StatelessWidget {

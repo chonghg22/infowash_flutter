@@ -13,6 +13,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../providers/car_wash_provider.dart';
 import '../../../providers/location_provider.dart';
 import '../auth/login_screen.dart';
+import '../../widgets/data_release_badge.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -491,7 +492,7 @@ class _MiniCarWashCard extends StatelessWidget {
                             ),
                             const SizedBox(width: 8),
                           ],
-                          _StatusBadge(isActive: carWash.status == 'ACTIVE'),
+                          const DataReleaseBadge(),
                         ],
                       ),
                     ],
@@ -605,26 +606,3 @@ class _PlaceholderThumb extends StatelessWidget {
   }
 }
 
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.isActive});
-  final bool isActive;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: isActive ? Colors.green.shade50 : Colors.grey.shade100,
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(
-        isActive ? '운영중' : '운영종료',
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-          color: isActive ? Colors.green.shade700 : AppTheme.textSecondary,
-        ),
-      ),
-    );
-  }
-}
