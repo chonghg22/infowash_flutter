@@ -46,10 +46,11 @@ class SqlIntegrationTest(unittest.TestCase):
         psql("drop schema if exists infowash cascade")
         psql(file=os.path.join(ROOT, "pipeline/tests/sql/schema_stub.sql"))
         psql(file=os.path.join(ROOT, "supabase/migrations/20261201000000_carwash_pipeline.sql"))
+        psql(file=os.path.join(ROOT, "supabase/migrations/20261202000000_carwash_merge_fix.sql"))
 
     def setUp(self):
         q("truncate infowash.review, infowash.favorite, infowash.report, infowash.car_wash_snapshot, "
-          "infowash.data_release, infowash.car_wash cascade")
+          "infowash.data_release, infowash.car_wash_merge_log, infowash.car_wash cascade")
 
     def seed(self, rows):
         for r in rows:
@@ -62,7 +63,7 @@ class SqlIntegrationTest(unittest.TestCase):
 
     def existing(self):
         out = q("select coalesce(json_agg(c), '[]') from (select id, name, road_address, address, lat, lng, phone, "
-                "open_hours, source, status, external_id, car_wash_type, locked_fields, source_missing_months "
+                "open_hours, source, status, external_id, car_wash_type, locked_fields, source_missing_months, merged_into "
                 "from infowash.car_wash) c")
         return json.loads(out)
 
@@ -121,19 +122,92 @@ class SqlIntegrationTest(unittest.TestCase):
         self.assertEqual(q("select count(*) from infowash.data_release"), "0")
         self.assertEqual(q("select count(*) from infowash.car_wash_snapshot"), "0")
 
+    def merge(self, k, d):
+        return json.loads(q(f"select infowash.merge_car_wash('{k}','{d}','t')"))
+
     def test_merge(self):
         k, d = "00000000-0000-0000-0000-0000000000a1", "00000000-0000-0000-0000-0000000000a2"
-        q(f"insert into infowash.car_wash (id,name,address,lat,lng,source,external_id) "
-          f"values ('{k}','가셀프','x',37.5,127,'PUBLIC','A')")
-        q(f"insert into infowash.car_wash (id,name,address,lat,lng,source,phone,has_vacuum) "
-          f"values ('{d}','가셀프세차장','x',37.5,127,'KAKAO','02-1-2',true)")
-        u = "00000000-0000-0000-0000-0000000000f1"
-        q(f"insert into infowash.favorite (user_id, car_wash_id) values ('{u}','{k}'),('{u}','{d}')")
+        q(f"insert into infowash.car_wash (id,name,address,lat,lng,source,external_id,open_hours) "
+          f"values ('{k}','가셀프','x',37.5,127,'PUBLIC','A','09:00~18:00')")
+        # PUBLIC keep 은 kakao_id 가 없고 KAKAO drop 은 있음 → 예전 함수는 kakao_id 유니크 위반으로 실패
+        q(f"insert into infowash.car_wash (id,name,address,lat,lng,source,phone,has_vacuum,kakao_id,place_url,open_hours) "
+          f"values ('{d}','가셀프세차장','x',37.5,127,'KAKAO','02-1-2',true,'kk1','http://p/kk1','00:00~24:00')")
+        u, u2 = "00000000-0000-0000-0000-0000000000f1", "00000000-0000-0000-0000-0000000000f2"
+        q(f"insert into infowash.favorite (user_id, car_wash_id) values ('{u}','{k}'),('{u}','{d}'),('{u2}','{d}')")
         q(f"insert into infowash.review (car_wash_id, content) values ('{d}', 'r')")
-        q(f"select infowash.merge_car_wash('{k}','{d}')")
-        self.assertEqual(q(f"select status || '|' || merged_into from infowash.car_wash where id='{d}'"), f"MERGED|{k}")
-        self.assertEqual(q(f"select phone || '|' || has_vacuum from infowash.car_wash where id='{k}'"), "02-1-2|true")
+        q(f"insert into infowash.report (car_wash_id, type) values ('{d}', 'UPDATE')")
+        out = self.merge(k, d)
+        self.assertEqual((out["merged"], out["reviews"], out["favorites"], out["favorites_deleted"], out["reports"]),
+                         (True, 1, 1, 1, 1))
+        self.assertEqual(q(f"select status || '|' || merged_into || '|' || coalesce(kakao_id,'-') "
+                           f"from infowash.car_wash where id='{d}'"), f"MERGED|{k}|-")
+        # 빈 칸만 채움: phone·kakao_id·place_url·has_vacuum 은 채우고 open_hours·external_id·상호는 keep 값 유지
+        self.assertEqual(q(f"select concat_ws('|', name, external_id, phone, has_vacuum, kakao_id, place_url, open_hours) "
+                           f"from infowash.car_wash where id='{k}'"),
+                         "가셀프|A|02-1-2|true|kk1|http://p/kk1|09:00~18:00")
+        self.assertEqual(q(f"select count(*) from infowash.favorite where car_wash_id='{k}'"), "2")
+        self.assertEqual(q(f"select count(*) from infowash.review where car_wash_id='{k}'"), "1")
+        self.assertEqual(q(f"select count(*) from infowash.report where car_wash_id='{k}'"), "1")
+        self.assertEqual(q("select count(*) from infowash.car_wash_merge_log where batch='t'"), "1")
+        self.assertEqual(self.merge(k, d), {"merged": False, "reason": "already merged"})
+
+        # 되돌리기: 리뷰·즐겨찾기·제보·kakao_id·채운 칸이 병합 전으로
+        back = json.loads(q(f"select infowash.unmerge_car_wash('{d}')"))
+        self.assertEqual((back["reviews"], back["favorites"], back["favorites_restored"], back["reports"]), (1, 1, 1, 1))
+        self.assertEqual(q(f"select concat_ws('|', status, coalesce(merged_into::text,'-'), kakao_id) "
+                           f"from infowash.car_wash where id='{d}'"), "ACTIVE|-|kk1")
+        self.assertEqual(q(f"select concat_ws('|', coalesce(phone,'-'), has_vacuum, coalesce(kakao_id,'-'), open_hours) "
+                           f"from infowash.car_wash where id='{k}'"), "-|false|-|09:00~18:00")
+        self.assertEqual(q(f"select count(*) from infowash.favorite where car_wash_id='{d}'"), "2")
         self.assertEqual(q(f"select count(*) from infowash.favorite where car_wash_id='{k}'"), "1")
+        self.assertEqual(q(f"select count(*) from infowash.review where car_wash_id='{d}'"), "1")
+        self.assertEqual(q(f"select count(*) from infowash.report where car_wash_id='{d}'"), "1")
+        with self.assertRaises(subprocess.CalledProcessError):  # 두 번 되돌리기 금지
+            q(f"select infowash.unmerge_car_wash('{d}')")
+        self.assertTrue(self.merge(k, d)["merged"])  # 되돌린 뒤 다시 병합 가능
+
+    def test_merge_refuses_non_active(self):
+        k, d = "00000000-0000-0000-0000-0000000000b1", "00000000-0000-0000-0000-0000000000b2"
+        q(f"insert into infowash.car_wash (id,name,address,lat,lng,source,status) values "
+          f"('{k}','가','x',37.5,127,'PUBLIC','ACTIVE'),('{d}','가','x',37.5,127,'PUBLIC','EXCLUDED')")
+        self.assertEqual(self.merge(k, d)["merged"], False)
+        self.assertEqual(self.merge(d, k)["merged"], False)  # keep 이 ACTIVE 아님
+        self.assertEqual(q("select string_agg(status, ',' order by id) from infowash.car_wash"), "ACTIVE,EXCLUDED")
+        self.assertEqual(q("select count(*) from infowash.car_wash_merge_log"), "0")
+
+    def test_merged_row_stays_merged_in_next_month_diff(self):
+        """병합 → 다음 달 diff·반영: 원본에 둘 다 있어도 drop 은 MERGED 그대로, keep 의 관리번호가 빠져도 사라짐 아님."""
+        k, d = "00000000-0000-0000-0000-0000000000c1", "00000000-0000-0000-0000-0000000000c2"
+        k2, d2 = "00000000-0000-0000-0000-0000000000c3", "00000000-0000-0000-0000-0000000000c4"
+        frows, fitems = filler()
+        self.seed([
+            dict(id=k, name="서광주셀프", address="지번 K", road_address="도로명 K", lat=35.15, lng=126.85, external_id="K"),
+            dict(id=d, name="서광주셀프", address="지번 K", road_address="도로명 K", lat=35.15, lng=126.85, external_id="D"),
+            dict(id=k2, name="불독셀프세차", address="지번 K2", road_address="도로명 K2", lat=36.1, lng=128.1,
+                 external_id="K2"),
+            dict(id=d2, name="불독셀프세차", address="지번 K2", road_address="도로명 K2", lat=36.1, lng=128.1,
+                 external_id="D2"),
+        ] + frows)
+        q(f"insert into infowash.review (car_wash_id, content) values ('{d}', 'r')")
+        self.assertTrue(self.merge(k, d)["merged"])
+        self.assertTrue(self.merge(k2, d2)["merged"])
+        items = [
+            src("K", "서광주셀프", 35.15, 126.85, LCTN_ROAD_NM_ADDR="도로명 K", LCTN_LOTNO_ADDR="지번 K"),
+            # D 는 원본에 그대로 있고 값도 바뀜 → 무시돼야 함
+            src("D", "서광주셀프(바뀐이름)", 35.16, 126.85, CRWSH_TELNO="0299998888"),
+            # K2 는 원본에서 빠지고 D2 만 남음 → keep(k2) 은 '원본에 있음'
+            src("D2", "불독셀프세차", 36.1, 128.1, LCTN_ROAD_NM_ADDR="도로명 K2", LCTN_LOTNO_ADDR="지번 K2"),
+        ] + fitems
+        plan, out = self.apply(items, "2027-01")
+        r = out["result"]
+        self.assertEqual((r["insert"], r["reopen"], r["close"], r["missing"]), (0, 0, 0, 0))
+        self.assertEqual([a for a in plan["actions"] if a["car_wash_id"] in (d, d2, k2)], [])
+        self.assertEqual(q(f"select concat_ws('|', status, merged_into, name, coalesce(phone,'-')) "
+                           f"from infowash.car_wash where id='{d}'"), f"MERGED|{k}|서광주셀프|-")
+        self.assertEqual(q(f"select status from infowash.car_wash where id='{d2}'"), "MERGED")
+        self.assertEqual(q(f"select status || source_missing_months || (source_last_seen is not null) "
+                           f"from infowash.car_wash where id in ('{k}','{k2}') order by id"), "ACTIVE0true\nACTIVE0true")
+        self.assertEqual(q("select count(*) from infowash.car_wash where status='ACTIVE' and external_id in ('D','D2')"), "0")
         self.assertEqual(q(f"select count(*) from infowash.review where car_wash_id='{k}'"), "1")
 
     def test_status_constraint(self):

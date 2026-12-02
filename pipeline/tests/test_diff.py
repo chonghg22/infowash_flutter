@@ -191,5 +191,57 @@ class PrepTest(unittest.TestCase):
         self.assertEqual((pair["keep_id"], pair["drop_id"], pair["confidence"]), ("p1", "k1", "high"))
 
 
+class MergedRowsTest(unittest.TestCase):
+    """중복 병합(MERGED) 행이 다음 달 diff 에서 되살아나지 않는다."""
+
+    def test_merged_row_seen_in_source_is_not_revived(self):
+        rows = [row("k", "K", "가셀프", 37.5, 127.0),
+                row("d", "D", "가셀프세차장", 37.5, 127.0, status="MERGED", merged_into="k", phone="02-1-2")]
+        p = plan_for(rows, [src("K", "가셀프", 37.5, 127.0),
+                            src("D", "가셀프세차장(새이름)", 37.51, 127.0, CRWSH_TELNO="0299998888")])
+        touched = [a for a in p["actions"] if a["car_wash_id"] == "d" or a["external_id"] == "D"]
+        self.assertEqual(touched, [])  # update/reopen/insert 모두 없음
+        self.assertNotIn("d", p["seen_car_wash_ids"])
+        self.assertIn("k", p["seen_car_wash_ids"])
+        self.assertEqual(p["stats"]["merged_alias_seen"], 1)
+        self.assertNotIn("신규", by_cat(p))
+
+    def test_keep_counts_as_seen_through_merged_alias(self):
+        # keep 의 관리번호가 원본에서 빠져도 병합된 행의 관리번호가 있으면 사라짐/폐업 아님
+        rows = [row("k", "K", "가셀프", 37.5, 127.0, source_missing_months=1),
+                row("d", "D", "가셀프", 37.5, 127.0, status="MERGED", merged_into="k")]
+        p = plan_for(rows, [src("D", "가셀프", 37.5, 127.0)])
+        self.assertEqual([a for a in p["actions"] if a["car_wash_id"] in ("k", "d")], [])
+        self.assertIn("k", p["seen_car_wash_ids"])
+
+    def test_merged_into_kakao_keep_and_chain(self):
+        rows = [row("kk", None, "가셀프", 37.5, 127.0, source="KAKAO"),
+                row("d1", "D1", "가셀프", 37.5, 127.0, status="MERGED", merged_into="d2"),
+                row("d2", "D2", "가셀프", 37.5, 127.0, status="MERGED", merged_into="kk")]
+        p = plan_for(rows, [src("D1", "가셀프", 37.5, 127.0), src("D2", "가셀프", 37.5, 127.0)])
+        self.assertEqual([a for a in p["actions"] if a["external_id"] in ("D1", "D2")], [])
+        self.assertIn("kk", p["seen_car_wash_ids"])
+
+    def test_merged_row_missing_from_source_is_ignored(self):
+        rows = [row("k", "K", "가셀프", 37.5, 127.0),
+                row("d", "D", "가셀프", 37.5, 127.0, status="MERGED", merged_into="k")]
+        p = plan_for(rows, [src("K", "가셀프", 37.5, 127.0)])
+        self.assertEqual([a for a in p["actions"] if a["car_wash_id"] == "d"], [])
+
+    def test_merged_row_with_unknown_target_not_inserted(self):
+        rows = [row("d", "D", "가셀프", 37.5, 127.0, status="MERGED", merged_into="gone")]
+        p = plan_for(rows, [src("D", "가셀프", 37.5, 127.0)])
+        self.assertEqual([a for a in p["actions"] if a["external_id"] == "D"], [])
+
+    def test_rekeyed_merged_source_does_not_match_merged_row(self):
+        # 병합된 행의 관리번호가 바뀌어 새 번호로 오면 MERGED 행이 아니라 keep 과 중복 의심(보류)
+        rows = [row("k", "K", "가셀프", 37.5, 127.0),
+                row("d", "D", "가셀프", 37.5, 127.0, status="MERGED", merged_into="k")]
+        p = plan_for(rows, [src("K", "가셀프", 37.5, 127.0), src("D2", "가셀프", 37.5, 127.0)])
+        self.assertEqual([a for a in p["actions"] if a["car_wash_id"] == "d"], [])
+        (a,) = [a for a in p["actions"] if a["external_id"] == "D2"]
+        self.assertEqual((a["op"], a["decision"], a["duplicate_of"]), ("insert", "hold", "k"))
+
+
 if __name__ == "__main__":
     unittest.main()
