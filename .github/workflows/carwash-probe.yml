@@ -1,0 +1,29 @@
+# data.go.kr(행정안전부 세차장정보 15155084) 접근 시험.
+# GitHub 호스티드 러너(해외 IP)에서 API 게이트웨이에 도달하는지 확인한다.
+# - 서비스키 없이도 게이트웨이가 401/403 JSON(SERVICE_KEY_...)을 돌려주면 "IP 차단 없음"으로 판정.
+# - Secret DATA_GO_KR_SERVICE_KEY 가 있으면 1행 실제 조회까지 시험(응답 키 목록만 출력, 값은 출력하지 않음).
+name: carwash-probe
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/carwash-probe.yml"
+      - "pipeline/carwash/collect.py"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Probe data.go.kr
+        env:
+          DATA_GO_KR_SERVICE_KEY: ${{ secrets.DATA_GO_KR_SERVICE_KEY }}
+        run: python -m pipeline.carwash.collect --probe

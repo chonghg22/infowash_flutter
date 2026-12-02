@@ -55,3 +55,6 @@ scripts/.env
 scripts/car_wash_kakao.json
 .env
 node_modules/
+
+# 세차장 파이프라인 작업 디렉터리(원본 수집본·DB 내보내기)
+/work/

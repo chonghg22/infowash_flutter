@@ -1,0 +1,221 @@
+"""[2 정리] 원본 레코드 → 정규화 레코드.
+
+진단 보고서 4-3 의 기존 규칙(scripts/collect_public_api.py, import_public_to_supabase.py)을 그대로 재현하고
+공백·전화·운영시간 형식을 정규화한다. 개인정보 컬럼(대표자명 RPRSV_NM)은 여기서 버린다.
+"""
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+
+# 원본(API 키 형식)에서 절대 저장하지 않는 컬럼.
+PII_KEYS = frozenset({"RPRSV_NM"})
+
+SELF_WASH_KEYWORDS = ("셀프세차", "셀프", "셀프세차장")
+EXCLUDE_KEYWORDS = ("손세차", "자동세차", "기계세차")
+
+# 대한민국 영역(대략). 벗어나면 좌표 오류로 본다.
+LAT_RANGE = (33.0, 39.0)
+LNG_RANGE = (124.0, 132.0)
+
+# DB(infowash.car_wash)에 동기화하는 필드. 비교·반영은 이 필드만 다룬다.
+SYNC_FIELDS = ("name", "road_address", "address", "lat", "lng", "phone", "open_hours", "car_wash_type")
+
+
+def strip_pii(item: dict) -> dict:
+    return {k: v for k, v in item.items() if k not in PII_KEYS}
+
+
+def clean_text(value) -> str | None:
+    if value is None:
+        return None
+    text = re.sub(r"\s+", " ", str(value)).strip()
+    return text or None
+
+
+# 오너 정리 규칙(2026-12-01 확인): 셀프세차장이 아닌 곳(주유소 부속 세차 등)은 제외.
+# 상호가 주유소·충전소인데 상호에 '세차'가 없으면 주유소 부속 세차로 본다.
+GAS_STATION_NAME = re.compile(r"주유소|충전소|오일뱅크|S-OIL|에쓰오일|GS칼텍스|SK에너지")
+REASON_GAS_STATION = "주유소 부속(셀프세차장 아님)"
+REASON_NOT_SELF = "셀프 아님"
+
+
+def is_gas_station(item: dict) -> bool:
+    name = item.get("BPLC_NM") or ""
+    return bool(GAS_STATION_NAME.search(name)) and "세차" not in name
+
+
+def is_self_wash(item: dict, *, exclude_gas_station: bool = True) -> bool:
+    """기존 규칙: 상호에 '셀프' → 포함, CWS_TYPE 제외어 → 제외, (유형+상호+업종)에 '셀프' → 포함.
+    exclude_gas_station=True 면 그 앞에 '주유소 부속' 제외를 먼저 적용(오너 규칙)."""
+    cws_type = item.get("CWS_TYPE") or ""
+    name = item.get("BPLC_NM") or ""
+    biz_type = item.get("BPLC_TPBIZ_NM") or ""
+    if exclude_gas_station and is_gas_station(item):
+        return False
+    if "셀프" in name:
+        return True
+    if any(kw in cws_type for kw in EXCLUDE_KEYWORDS):
+        return False
+    return any(kw in cws_type + name + biz_type for kw in SELF_WASH_KEYWORDS)
+
+
+def parse_coord(item: dict) -> tuple[float, float] | None:
+    try:
+        lat = float((item.get("WGS84_LAT") or "").strip())
+        lng = float((item.get("WGS84_LOT") or "").strip())
+    except (ValueError, AttributeError):
+        return None
+    if not (math.isfinite(lat) and math.isfinite(lng)):
+        return None
+    if not (LAT_RANGE[0] <= lat <= LAT_RANGE[1] and LNG_RANGE[0] <= lng <= LNG_RANGE[1]):
+        return None
+    return round(lat, 7), round(lng, 7)
+
+
+def normalize_phone(value) -> str | None:
+    """숫자만 남겨 국내 형식(02-123-4567, 031-123-4567, 010-1234-5678, 1588-1234)으로. 해석 불가면 원문 정리본."""
+    text = clean_text(value)
+    if not text:
+        return None
+    digits = re.sub(r"\D", "", text)
+    if not digits:
+        return None
+    if digits.startswith("02") and len(digits) in (9, 10):
+        return f"02-{digits[2:-4]}-{digits[-4:]}"
+    if digits.startswith("0") and len(digits) in (10, 11):
+        return f"{digits[:3]}-{digits[3:-4]}-{digits[-4:]}"
+    if len(digits) == 8 and digits[:2] in ("15", "16", "18"):
+        return f"{digits[:4]}-{digits[4:]}"
+    return text
+
+
+def _fmt_time(value) -> str | None:
+    text = clean_text(value)
+    if not text:
+        return None
+    digits = re.sub(r"\D", "", text)
+    if not digits or len(digits) > 4:
+        return text
+    digits = digits.zfill(4) if len(digits) > 2 else digits.zfill(2) + "00"
+    hh, mm = int(digits[:2]), int(digits[2:])
+    if hh > 24 or mm > 59:
+        return text
+    return f"{hh:02d}:{mm:02d}"
+
+
+def format_open_hours(start, end) -> str | None:
+    """기존 규칙: 'HH:MM~HH:MM'. 한쪽만 있으면 그 값."""
+    s, e = _fmt_time(start), _fmt_time(end)
+    if s and e:
+        return f"{s}~{e}"
+    return s or e
+
+
+@dataclass
+class Normalized:
+    records: list[dict] = field(default_factory=list)  # 셀프세차장 정규화 레코드
+    # 셀프가 아니거나 좌표/상호가 없어 빠진 원본: external_id → 사유 (기존 행 판정용)
+    excluded: dict[str, str] = field(default_factory=dict)
+    # 셀프 필터로 빠졌지만 상호·좌표는 있는 원본(관리번호가 바뀐 기존 행을 '제외 규칙'으로 판정하기 위해)
+    excluded_records: list[dict] = field(default_factory=list)
+    duplicate_ids: int = 0
+    no_id: int = 0  # 관리번호 없는 셀프세차장(기준 키가 없어 반영하지 않음)
+    source_total: int = 0
+
+
+def normalize_item(item: dict, *, exclude_gas_station: bool = True) -> tuple[dict | None, str | None]:
+    """원본 1건 → (레코드, 제외 사유).
+    포함: (레코드, None). 셀프 필터 제외: (레코드, 사유) — 기존 행 매칭용. 상호·좌표 없음: (None, 사유)."""
+    name = clean_text(item.get("BPLC_NM"))
+    if not name:
+        return None, "상호 없음"
+    coord = parse_coord(item)
+    if coord is None:
+        return None, "좌표 없음/오류"
+    reason = None
+    if exclude_gas_station and is_gas_station(item):
+        reason = REASON_GAS_STATION
+    elif not is_self_wash(item, exclude_gas_station=False):
+        reason = REASON_NOT_SELF
+    road = clean_text(item.get("LCTN_ROAD_NM_ADDR"))
+    lot = clean_text(item.get("LCTN_LOTNO_ADDR"))
+    sgg = clean_text(item.get("SGG_NM"))
+    record = {
+        "external_id": clean_text(item.get("MNG_NO")),
+        "name": name,
+        "road_address": road,
+        "address": lot or sgg or road or "",
+        "lat": coord[0],
+        "lng": coord[1],
+        "phone": normalize_phone(item.get("CRWSH_TELNO")),
+        "open_hours": format_open_hours(item.get("WKDY_OPER_BGNG_TM"), item.get("WKDY_OPER_END_TM")),
+        "car_wash_type": clean_text(item.get("CWS_TYPE")),
+        # 아래는 리포트·메타용(동기화 대상 아님)
+        "sido": clean_text(item.get("CTPV_NM")),
+        "sigungu": sgg,
+        "source_modified_at": clean_text(item.get("LAST_MDFCN_PNT")),
+    }
+    return record, reason
+
+
+def normalize_all(items: list[dict], *, exclude_gas_station: bool = True) -> Normalized:
+    """전체 원본을 정규화. 같은 MNG_NO 가 여러 번 오면 최종수정시점이 가장 늦은 것만 남긴다."""
+    out = Normalized(source_total=len(items))
+    by_id: dict[str, dict] = {}
+    no_id: list[dict] = []
+    for raw in items:
+        item = strip_pii(raw)
+        record, reason = normalize_item(item, exclude_gas_station=exclude_gas_station)
+        ext = clean_text(item.get("MNG_NO"))
+        if reason is not None:
+            if ext:
+                out.excluded.setdefault(ext, reason)
+            if record is not None and ext:
+                out.excluded_records.append({**record, "exclude_reason": reason})
+            continue
+        if not ext:
+            no_id.append(record)
+            continue
+        prev = by_id.get(ext)
+        if prev is not None:
+            out.duplicate_ids += 1
+            if (record["source_modified_at"] or "") < (prev["source_modified_at"] or ""):
+                continue
+        by_id[ext] = record
+    for ext in by_id:
+        out.excluded.pop(ext, None)
+    out.excluded_records = [r for r in out.excluded_records if r["external_id"] not in by_id]
+    out.records = sorted(by_id.values(), key=lambda r: r["external_id"])
+    out.no_id = len(no_id)
+    return out
+
+
+# ── 비교용 정규화(기존 DB 값도 같은 규칙으로 맞춰 형식 차이만으로 '변경'이 나오지 않게) ──
+
+_NAME_NOISE = re.compile(r"\(주\)|주식회사|㈜|셀프세차장|셀프세차|세차장|셀프|[\s\-_.,·()\[\]&]")
+
+
+def name_key(name: str | None) -> str:
+    return _NAME_NOISE.sub("", (name or "").lower())
+
+
+def names_similar(a: str | None, b: str | None, threshold: float = 0.6) -> bool:
+    from difflib import SequenceMatcher
+
+    ka, kb = name_key(a), name_key(b)
+    if not ka or not kb:
+        # 잡음어만 있는 이름(예: '셀프세차장')은 원문 비교
+        return clean_text(a) == clean_text(b)
+    if ka == kb or ka in kb or kb in ka:
+        return True
+    return SequenceMatcher(None, ka, kb).ratio() >= threshold
+
+
+def distance_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    r = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))

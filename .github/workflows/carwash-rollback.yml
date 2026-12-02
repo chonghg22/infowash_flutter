@@ -1,0 +1,33 @@
+# [7 롤백] 가장 최근 반영한 release 를 반영 직전 스냅숏으로 되돌린다.
+name: carwash-rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "되돌릴 release id"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: carwash-db-write
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: carwash-apply
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Rollback
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          RELEASE: ${{ inputs.release }}
+        run: python -m pipeline.carwash rollback --release "$RELEASE"

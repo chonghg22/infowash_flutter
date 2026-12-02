@@ -1,0 +1,52 @@
+# [6 반영] diff PR 이 main 에 머지되면 실행. Environment 'carwash-apply' 의 승인자 승인 뒤에만 DB 에 쓴다.
+name: carwash-apply
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "data/carwash/releases/*/plan.json"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "반영할 release id (data/carwash/releases/<id>/plan.json)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: carwash-db-write
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: carwash-apply
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Find plan
+        env:
+          INPUT_RELEASE: ${{ inputs.release }}
+        run: |
+          if [ -n "$INPUT_RELEASE" ]; then
+            PLANS="data/carwash/releases/$INPUT_RELEASE/plan.json"
+          else
+            PLANS=$(git diff --name-only HEAD~1 HEAD -- 'data/carwash/releases/*/plan.json')
+          fi
+          N=$(echo "$PLANS" | grep -c . || true)
+          if [ "$N" != "1" ]; then echo "plan.json 이 정확히 1개여야 함: $PLANS"; exit 1; fi
+          echo "PLAN=$PLANS" >> "$GITHUB_ENV"
+      - name: Validate
+        run: python -m pipeline.carwash apply --plan "$PLAN" --dry-run
+      - name: Apply (snapshot + upsert, one transaction)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: python -m pipeline.carwash apply --plan "$PLAN"

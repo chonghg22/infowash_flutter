@@ -1,0 +1,64 @@
+# 세차장 데이터 월간 업데이트 파이프라인 (`pipeline/carwash`)
+
+행정안전부 세차장정보(data.go.kr 15155084)를 매월 받아 `infowash.car_wash`와 비교하고, 오너 승인(PR 머지)을 받은 변경만 반영한다.
+표준 라이브러리만 사용한다(Python 3.11+).
+
+```
+[1 수집]  collect   API 전체 페이지(서비스키) 또는 같은 원천의 전국 CSV(키 불필요). 대표자명(RPRSV_NM) 제거
+[2 정리]  normalize 기존 셀프 판정 규칙 + 오너 규칙(주유소 부속 제외) + 전화·운영시간·공백 정규화
+[3 비교]  diff      관리번호 → (바뀐 경우) 좌표 100m+상호 유사로 같은 곳 판정 → 신규/폐업/변경/확인 필요/보강
+[4 보고]  report    data/carwash/releases/<YYYY-MM>/{report.md, changes.csv, plan.json} → PR
+[5 승인]  PR 머지 (hold 항목은 plan.json 에서 decision 을 apply 로 바꿔야 반영)
+[6 반영]  apply     Environment 'carwash-apply' 승인 → DB 함수가 스냅숏 + 반영을 한 트랜잭션으로
+[7 롤백]  rollback  최근 release 를 스냅숏으로 복원
+```
+
+## 판정 규칙
+| 구분 | 조건 | 기본 결정 |
+|---|---|---|
+| 신규 | 원본에 있고 기존 행과 매칭 안 됨 | apply (insert) |
+| 폐업 | 원본에서 **두 달 연속** 사라짐 | apply (`status='CLOSED'`, 삭제 안 함) |
+| 변경 | 이름·주소·전화·운영시간·유형·좌표(50m 초과) 차이 | apply (바뀐 필드만, `locked_fields` 제외) |
+| 확인 필요 | 한 달 사라짐(누락 횟수만 기록) / 좌표 1km 초과 이동 / 같은 자리 다른 상호 / 기존 행과 중복 의심 / 제외 규칙에 새로 걸림 / 폐업 후 재등장 | hold (누락 기록만 apply) |
+| 보강 | 관리번호만 바뀜, 빈 메타 필드 채움 | apply (화면 변화 없음) |
+
+- 원본에는 영업상태(폐업) 필드가 없다(2026-12 API·CSV 확인). 그래서 폐업은 '사라짐'으로만 판정한다.
+- 관리번호(MNG_NO)는 지자체 재등록 때 바뀐다(2026-03 수집본 1,810건 중 약 500~700건). external_id 만으로 비교하면 같은 곳이 폐업+신규로 잡힌다.
+- 사라진 행이 기존 대비 10%를 넘으면 부분 수집으로 보고 diff 를 중단한다. 수집은 한 페이지라도 실패하면 전체 실패.
+- 보호 필드: `has_*`, `bay_count`, `price_info`, `images` 는 절대 쓰지 않는다. 행별 `locked_fields` 에 적힌 필드도 덮어쓰지 않는다.
+
+## 명령
+```sh
+python -m pipeline.carwash collect --source auto --out work/raw.json        # DATA_GO_KR_SERVICE_KEY 있으면 API
+python -m pipeline.carwash export --out work/existing.json                   # SUPABASE_URL + SUPABASE_ANON_KEY (읽기)
+python -m pipeline.carwash diff --raw work/raw.json --existing work/existing.json --release 2026-12 --out-dir data/carwash/releases/2026-12
+python -m pipeline.carwash decide --plan data/carwash/releases/2026-12/plan.json --decision apply --reason-prefix "원본에 있으나 제외 규칙"
+python -m pipeline.carwash apply --plan data/carwash/releases/2026-12/plan.json [--dry-run]   # SUPABASE_SERVICE_KEY
+python -m pipeline.carwash rollback --release 2026-12
+
+# dry-run: 저장소 scripts/car_wash_public.json 을 기존 데이터로
+python -m pipeline.carwash existing-from-legacy --out work/existing_legacy.json
+python -m pipeline.carwash diff --raw work/raw.json --existing work/existing_legacy.json --release dryrun --out-dir work/dryrun
+
+# 선행 ①② (쓰기 없음, 검토 CSV + SQL 생성)
+python -m pipeline.carwash prep-backfill --existing work/existing.json --out-dir work/prep
+python -m pipeline.carwash prep-dedupe --existing work/existing.json --out-dir work/prep
+
+python -m unittest discover -s pipeline/tests -t .    # PG_DSN 이 있으면 SQL 통합 테스트도
+```
+
+## 선행(1회) 작업 — 운영 적용은 오너 승인 후
+1. `supabase/checks/carwash_pipeline_precheck.sql` 실행(읽기 전용) → 지도 RPC 가 `status='ACTIVE'` 만 반환하는지 확인(④)
+2. `supabase/migrations/20261201000000_carwash_pipeline.sql` (③ 유니크 인덱스, ④ CLOSED/EXCLUDED/MERGED 허용, 스냅숏·반영·롤백·병합 함수)
+3. ① `prep-backfill` 의 `backfill.sql` (external_id 백필)
+4. ② `prep-dedupe` 의 `dedupe.sql` (high 만 실행문, review 는 주석 — 검토 후)
+5. diff PR 승인(머지) → apply
+
+## GitHub 설정(값은 저장소에 넣지 않음)
+| 이름 | 종류 | 쓰는 곳 |
+|---|---|---|
+| `DATA_GO_KR_SERVICE_KEY` | Repository secret (선택) | carwash-monthly 수집. 없으면 전국 CSV 경로 |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Repository secret | carwash-monthly (읽기) |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | Environment `carwash-apply` secret | carwash-apply / carwash-rollback |
+| Environment `carwash-apply` | Required reviewers = 오너 | DB 쓰기 전 승인 |
+| Settings → Actions → "Allow GitHub Actions to create and approve pull requests" | 체크 | diff PR 생성 |

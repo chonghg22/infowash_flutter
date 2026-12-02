@@ -1,0 +1,34 @@
+name: carwash-tests
+
+on:
+  pull_request:
+    paths:
+      - "pipeline/**"
+      - "supabase/migrations/20261201000000_carwash_pipeline.sql"
+      - ".github/workflows/carwash-*.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit + SQL integration tests
+        env:
+          PG_DSN: postgresql://postgres:postgres@localhost:5432/postgres
+        run: python -m unittest discover -s pipeline/tests -t . -v
