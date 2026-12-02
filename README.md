@@ -84,6 +84,23 @@ flutter run \
   --dart-define=NAVER_MAP_CLIENT_ID=your-naver-client-id
 ```
 
+### 릴리스 빌드 (Play 업로드용 AAB)
+
+툴체인: Flutter 3.50.x (Gradle 9.5 / AGP 9.3.1 / Kotlin 2.4.20). 아래 파일은 모두 gitignore 대상이며 **절대 커밋하지 않습니다.**
+
+- `.env` — `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `NAVER_MAP_CLIENT_ID`
+- `android/local.properties` — `naver.map.client.id` (AndroidManifest 치환)
+- `android/key.properties` — `storeFile`(키스토어 절대경로), `storePassword`, `keyAlias`, `keyPassword`
+
+`android/key.properties`가 없거나 값이 비어 있으면 릴리스 빌드는 실패합니다(debug 서명 폴백 없음).
+
+```bash
+flutter build appbundle --release --dart-define-from-file=.env
+keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab   # 업로드 키 SHA-1 확인
+```
+
+업로드 전 `pubspec.yaml`의 `+빌드번호`(versionCode)가 Play Console 최신 값보다 큰지 확인합니다.
+
 ### 3. 코드 생성
 
 Freezed/json_serializable 모델 변경 시:
