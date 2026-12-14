@@ -8,9 +8,10 @@
 from __future__ import annotations
 
 import csv
+import re
 
 from .diff import _Grid
-from .normalize import clean_text, distance_m, name_key, names_similar, strip_pii
+from .normalize import clean_text, distance_m, name_key, names_similar, normalize_phone, strip_pii
 
 
 def _sql_str(v) -> str:
@@ -131,6 +132,136 @@ def dedupe_sql(pairs: list[dict]) -> str:
         )
     lines += ["commit;", ""]
     return "\n".join(lines)
+
+
+# ── ② 중복 정리 1차 범위 ──────────────────────────────────────────
+# high 후보 중 '좌표 같음(0m) 또는 상호 일치 또는 전화 일치'만 1차. 20~50m·상호 불일치 등은 보류.
+def classify_tier1(pairs: list[dict], existing: list[dict]) -> list[dict]:
+    by_id = {r["id"]: r for r in existing}
+    out = []
+    for p in pairs:
+        k, d = by_id[p["keep_id"]], by_id[p["drop_id"]]
+        kn, dn = name_key(k.get("name")), name_key(d.get("name"))
+        name_match = (bool(kn) and kn == dn) or clean_text(k.get("name")) == clean_text(d.get("name"))
+        kp, dp = normalize_phone(k.get("phone")), normalize_phone(d.get("phone"))
+        phone_match = bool(kp) and kp == dp
+        same_spot = p["distance_m"] == 0
+        basis = [b for b, ok in (("0m", same_spot), ("상호 일치", name_match), ("전화 일치", phone_match)) if ok]
+        active = all((r.get("status") or "ACTIVE").upper() == "ACTIVE" for r in (k, d))
+        kr, dr = road_key(k.get("road_address")), road_key(d.get("road_address"))
+        if not active:
+            hold = "ACTIVE 아님"
+        elif p["confidence"] != "high":
+            hold = "high 아님"
+        elif not basis:
+            hold = "0m 아님·상호·전화 불일치"
+        elif basis == ["0m"] and (not kr or kr != dr):
+            # 좌표만 같고 상호·전화가 다르며 도로명 주소도 다름 → 좌표 오류로 겹친 다른 업소일 수 있음
+            hold = "0m 이지만 상호·전화·도로명 주소 다름"
+        else:
+            hold = ""
+        out.append({
+            **p, "tier": "보류" if hold else "1차", "basis": "+".join(basis), "hold_reason": hold,
+            "type": f"{(k.get('source') or '').upper()}-{(d.get('source') or '').upper()}",
+            "keep_address": clean_text(k.get("road_address")) or clean_text(k.get("address")),
+            "drop_address": clean_text(d.get("road_address")) or clean_text(d.get("address")),
+            "keep_phone": kp, "drop_phone": dp,
+        })
+    return out
+
+
+_ROAD = re.compile(r"(\S+(?:로|길))\s*(\d+(?:-\d+)?)")
+
+
+def road_key(addr: str | None) -> str | None:
+    """'울산광역시 울주군 범서읍 장검1길 11' → '장검1길 11'(시도 표기·괄호 동명 차이 무시). 도로명이 없으면 None."""
+    m = _ROAD.findall(re.sub(r"\([^)]*\)", " ", addr or ""))
+    return " ".join(m[-1]) if m else None
+
+
+def dedupe_apply_sql(pairs: list[dict], *, batch: str, backup_suffix: str) -> str:
+    """1차 쌍을 한 트랜잭션으로 병합. 직전 car_wash·review·favorite·report 를 infowash_backup 에 복사하고,
+    대상이 모두 ACTIVE 가 아니거나 병합이 하나라도 건너뛰어지면 전체를 취소한다."""
+    if not pairs:
+        raise ValueError("병합할 쌍이 없음")
+    n = len(pairs)
+    values = ",\n".join(f"  ({_sql_str(p['keep_id'])}::uuid, {_sql_str(p['drop_id'])}::uuid, {i})"
+                         for i, p in enumerate(pairs, 1))
+    tables = ("car_wash", "review", "favorite", "report")
+    backup = "\n".join(f"create table infowash_backup.{t}_{backup_suffix} as select * from infowash.{t};" for t in tables)
+    return f"""-- 중복 정리 {batch}: {n}쌍 병합 (pipeline.carwash prep-dedupe --tier1 생성). 운영 적용은 오너 승인 후.
+-- 선행: supabase/migrations/20261202000000_carwash_merge_fix.sql. 되돌리기: 같은 폴더 rollback.sql
+begin;
+
+-- 0) 직전 백업(같은 트랜잭션). 이미 있으면 여기서 실패 → 두 번 적용 방지
+create schema if not exists infowash_backup;
+revoke all on schema infowash_backup from public, anon, authenticated;
+{backup}
+
+-- 1) 대상 확인: {n}쌍 모두 양쪽 ACTIVE 여야 함
+create temp table _dedupe_pairs (keep_id uuid, drop_id uuid, seq int) on commit drop;
+insert into _dedupe_pairs values
+{values};
+do $$
+declare v int;
+begin
+  select count(*) into v from _dedupe_pairs p
+    join infowash.car_wash k on k.id = p.keep_id and k.status = 'ACTIVE'
+    join infowash.car_wash d on d.id = p.drop_id and d.status = 'ACTIVE';
+  if v <> {n} then raise exception '양쪽 ACTIVE 인 쌍이 %/{n} — DB 가 바뀜. prep-dedupe 를 다시 돌릴 것', v; end if;
+end $$;
+
+-- 2) 병합(하나라도 건너뛰면 전체 취소)
+do $$
+declare r record; v jsonb;
+begin
+  for r in select * from _dedupe_pairs order by seq loop
+    v := infowash.merge_car_wash(r.keep_id, r.drop_id, {_sql_str(batch)});
+    if not coalesce((v ->> 'merged')::boolean, false) then
+      raise exception 'seq % 병합 안 됨: %', r.seq, v;
+    end if;
+  end loop;
+end $$;
+
+-- 3) 확인
+do $$
+declare v int;
+begin
+  select count(*) into v from infowash.car_wash_merge_log where batch = {_sql_str(batch)} and unmerged_at is null;
+  if v <> {n} then raise exception '병합 기록 %/{n}', v; end if;
+  select count(*) into v from infowash.car_wash c join _dedupe_pairs p on p.drop_id = c.id
+   where c.status = 'MERGED' and c.merged_into = p.keep_id;
+  if v <> {n} then raise exception 'MERGED %/{n}', v; end if;
+end $$;
+select jsonb_build_object(
+  'merged', (select count(*) from infowash.car_wash_merge_log where batch = {_sql_str(batch)}),
+  'reviews', (select coalesce(sum(cardinality(review_ids)), 0) from infowash.car_wash_merge_log where batch = {_sql_str(batch)}),
+  'favorites', (select coalesce(sum(cardinality(favorite_ids)), 0) from infowash.car_wash_merge_log where batch = {_sql_str(batch)}),
+  'reports', (select coalesce(sum(cardinality(report_ids)), 0) from infowash.car_wash_merge_log where batch = {_sql_str(batch)}),
+  'active', (select count(*) from infowash.car_wash where status = 'ACTIVE')) as result;
+
+commit;
+"""
+
+
+def dedupe_rollback_sql(*, batch: str) -> str:
+    return f"""-- 중복 정리 {batch} 되돌리기: 이 batch 의 병합을 나중 것부터 unmerge_car_wash 로 하나씩 되돌린다.
+-- 리뷰·즐겨찾기·제보는 원래 세차장으로, drop 은 ACTIVE·kakao_id 복원, keep 은 병합이 채운 칸만 원래 값으로.
+-- 병합 뒤 그 행들이 다시 병합·삭제됐으면 실패하고 아무것도 바뀌지 않는다 → README 의 '백업 테이블로 복원' 참고.
+begin;
+do $$
+declare r record; n int := 0;
+begin
+  for r in select drop_id from infowash.car_wash_merge_log
+           where batch = {_sql_str(batch)} and unmerged_at is null order by id desc loop
+    perform infowash.unmerge_car_wash(r.drop_id);
+    n := n + 1;
+  end loop;
+  raise notice 'unmerged %', n;
+end $$;
+select count(*) as still_merged from infowash.car_wash_merge_log where batch = {_sql_str(batch)} and unmerged_at is null;
+commit;
+"""
 
 
 def write_rows_csv(rows: list[dict], path: str) -> None:

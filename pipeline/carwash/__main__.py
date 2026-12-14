@@ -199,6 +199,18 @@ def cmd_prep_dedupe(a):
         f.write(prep.dedupe_sql(pairs))
     high = sum(1 for p in pairs if p["confidence"] == "high")
     print(f"중복 후보 {len(pairs)} (high {high}, review {len(pairs) - high})")
+    if a.tier1:
+        rows = prep.classify_tier1(pairs, _load_json(a.existing))
+        t1 = [p for p in rows if p["tier"] == "1차"]
+        prep.write_rows_csv(t1, os.path.join(a.out_dir, "tier1_pairs.csv"))
+        prep.write_rows_csv([p for p in rows if p["confidence"] == "high" and p["tier"] != "1차"],
+                            os.path.join(a.out_dir, "hold_pairs.csv"))
+        suffix = a.tier1.replace("-", "_").lower()
+        with open(os.path.join(a.out_dir, "apply.sql"), "w", encoding="utf-8") as f:
+            f.write(prep.dedupe_apply_sql(t1, batch=a.tier1, backup_suffix=suffix))
+        with open(os.path.join(a.out_dir, "rollback.sql"), "w", encoding="utf-8") as f:
+            f.write(prep.dedupe_rollback_sql(batch=a.tier1))
+        print(f"1차 {len(t1)} / high 중 보류 {high - len(t1)} → apply.sql, rollback.sql (batch={a.tier1})")
 
 
 def main(argv=None):
@@ -216,7 +228,7 @@ def main(argv=None):
     p = sub.add_parser("decide"); p.add_argument("--plan", required=True); p.add_argument("--decision", choices=["apply", "hold"], required=True); p.add_argument("--reason-prefix"); p.add_argument("--seq", help="쉼표로 구분한 seq 목록"); p.set_defaults(fn=cmd_decide)
     p = sub.add_parser("rollback"); p.add_argument("--release", required=True); p.set_defaults(fn=cmd_rollback)
     p = sub.add_parser("prep-backfill"); p.add_argument("--existing", required=True); p.add_argument("--legacy", default="scripts/car_wash_public.json"); p.add_argument("--out-dir", required=True); p.add_argument("--write-existing", help="① 적용 후 기존 행 JSON 경로"); p.set_defaults(fn=cmd_prep_backfill)
-    p = sub.add_parser("prep-dedupe"); p.add_argument("--existing", required=True); p.add_argument("--radius", type=float, default=100.0); p.add_argument("--out-dir", required=True); p.set_defaults(fn=cmd_prep_dedupe)
+    p = sub.add_parser("prep-dedupe"); p.add_argument("--existing", required=True); p.add_argument("--radius", type=float, default=100.0); p.add_argument("--out-dir", required=True); p.add_argument("--tier1", metavar="BATCH", help="1차 범위(0m·상호·전화 일치) apply.sql/rollback.sql 생성. 예: dedupe-2026-12-tier1"); p.set_defaults(fn=cmd_prep_dedupe)
     a = ap.parse_args(argv)
     return a.fn(a) or 0
 

@@ -133,10 +133,16 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
             a.update(extra)
         actions.append(a)
 
-    public_rows = [r for r in existing if (r.get("source") or "").upper() == "PUBLIC"]
-    other_rows = [r for r in existing if (r.get("source") or "").upper() != "PUBLIC"]
+    # MERGED(중복 병합으로 숨긴 행)는 비교 대상에서 뺀다. 그 관리번호가 원본에 다시 보여도 되살리거나
+    # 신규로 넣지 않고, 병합 대상(merged_into, 연쇄면 끝까지)이 '원본에 있음'으로 본다.
+    merged_rows = [r for r in existing if _status(r) == "MERGED"]
+    live = [r for r in existing if _status(r) != "MERGED"]
+    alias_of = _merged_aliases(existing, merged_rows)
+    public_rows = [r for r in live if (r.get("source") or "").upper() == "PUBLIC"]
+    other_rows = [r for r in live if (r.get("source") or "").upper() != "PUBLIC"]
     stats["existing_public"] = len(public_rows)
     stats["existing_other"] = len(other_rows)
+    stats["existing_merged"] = len(merged_rows)
 
     src_by_ext = {r["external_id"]: r for r in norm.records}
     row_by_ext = {r["external_id"]: r for r in public_rows if r.get("external_id")}
@@ -150,6 +156,21 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
 
     rest_src = [r for r in norm.records if r["external_id"] not in matched_ext]
     rest_rows = [r for r in public_rows if r["id"] not in matched_row_ids]
+
+    # 병합된 행의 관리번호 → 병합 대상 행이 원본에 있는 것으로 처리(누락·폐업 판정에서 뺌)
+    live_by_id = {r["id"]: r for r in live}
+    alias_seen: set[str] = set()
+    for rec in rest_src:
+        if rec["external_id"] not in alias_of:
+            continue
+        target = alias_of[rec["external_id"]]
+        alias_seen.add(rec["external_id"])
+        stats["merged_alias_seen"] += 1
+        if target is not None and target in live_by_id and target not in matched_row_ids:
+            matched_row_ids.add(target)
+            seen_ids.append(target)
+    rest_src = [r for r in rest_src if r["external_id"] not in alias_seen]
+    rest_rows = [r for r in rest_rows if r["id"] not in matched_row_ids]
 
     # ── 2) 좌표+상호 매칭(관리번호 변경 / 백필 안 된 행) ─────────────
     grid = _Grid()
@@ -237,7 +258,7 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
 
     # ── 3) 남은 원본 → 신규 (기존 다른 출처 행과 겹치면 확인 필요) ─────
     near_grid = _Grid()
-    for r in existing:
+    for r in live:
         if r.get("lat") is not None and r.get("lng") is not None:
             near_grid.add(float(r["lat"]), float(r["lng"]), r)
     for rec in rest_src:
@@ -314,3 +335,22 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
 def _sido_from_address(row: dict) -> str | None:
     addr = clean_text(row.get("road_address")) or clean_text(row.get("address")) or ""
     return addr.split(" ")[0] if addr else None
+
+
+def _status(row: dict) -> str:
+    return (row.get("status") or "ACTIVE").upper()
+
+
+def _merged_aliases(existing: list[dict], merged_rows: list[dict]) -> dict[str, str]:
+    """MERGED 행의 external_id → 최종 병합 대상 id(merged_into 를 따라가 MERGED 가 아닌 행). 못 찾으면 None
+    (그래도 신규로 넣지는 않는다 — external_id 가 MERGED 행에 남아 있어 insert 가 어차피 건너뛰어짐)."""
+    by_id = {r["id"]: r for r in existing}
+    out = {}
+    for r in merged_rows:
+        if not r.get("external_id"):
+            continue
+        cur, hops = r, 0
+        while cur is not None and _status(cur) == "MERGED" and hops < 20:
+            cur, hops = by_id.get(cur.get("merged_into")), hops + 1
+        out[r["external_id"]] = cur["id"] if cur is not None and _status(cur) != "MERGED" else None
+    return out

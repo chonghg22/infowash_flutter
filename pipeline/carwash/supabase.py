@@ -89,7 +89,7 @@ class Client:
 EXPORT_COLUMNS_BASE = (
     "id,name,road_address,address,lat,lng,phone,open_hours,source,status,external_id,car_wash_type"
 )
-EXPORT_COLUMNS_PIPELINE = EXPORT_COLUMNS_BASE + ",locked_fields,source_missing_months"
+EXPORT_COLUMNS_PIPELINE = EXPORT_COLUMNS_BASE + ",locked_fields,source_missing_months,merged_into"
 
 
 def export_existing(client: Client) -> list[dict]:
@@ -97,6 +97,6 @@ def export_existing(client: Client) -> list[dict]:
     try:
         return client.select_all("car_wash", EXPORT_COLUMNS_PIPELINE)
     except SupabaseError as e:
-        if "locked_fields" not in str(e) and "source_missing_months" not in str(e) and "42703" not in str(e):
+        if not any(k in str(e) for k in ("locked_fields", "source_missing_months", "merged_into", "42703")):
             raise
         return client.select_all("car_wash", EXPORT_COLUMNS_BASE)

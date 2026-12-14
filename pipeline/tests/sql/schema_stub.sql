@@ -16,7 +16,7 @@ create table infowash.car_wash (
   has_toilet boolean default false, has_waiting boolean default false, images text[],
   source text default 'USER', status text default 'ACTIVE', reported_count integer default 0,
   created_at timestamptz default now(), updated_at timestamptz default now(),
-  kakao_id text, place_url text, external_id text, car_wash_type text
+  kakao_id text unique, place_url text, external_id text, car_wash_type text
 );
 alter table infowash.car_wash add constraint car_wash_status_old check (status in ('ACTIVE', 'INACTIVE'));
 create unique index car_wash_external_id_idx on infowash.car_wash(external_id) where external_id is not null;
