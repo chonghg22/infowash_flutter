@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import http.client
 import io
 import json
 import math
@@ -29,6 +30,8 @@ FILE_REFERER = "https://file.localdata.go.kr/file/car_wash_info/info"
 NUM_OF_ROWS = 100  # API 최대값
 USER_AGENT = "infowash-carwash-pipeline/1.0"
 KEY_ENV = "DATA_GO_KR_SERVICE_KEY"
+SHORT_PAGE_WAITS = (30, 60, 120, 240)  # 덜 온 페이지를 다시 요청하기 전 대기(초). 회차마다 하나씩
+COLLECT_BUDGET_SEC = 70 * 60  # 수집 전체 상한. 워크플로 timeout-minutes 보다 짧아야 실패 원인이 로그에 남는다
 
 # 전국 CSV 헤더(한글) → API 필드명
 CSV_HEADER_MAP = {
@@ -74,18 +77,27 @@ def _http_get(url: str, *, headers: dict | None = None, timeout: int = 60) -> tu
 
 # ── API ────────────────────────────────────────────────────────────────
 
+def _redact(text: str, key: str) -> str:
+    """오류 메시지에 서비스키(원문·URL 인코딩)가 섞이지 않게 지운다."""
+    for k in {key, urllib.parse.quote_plus(key), urllib.parse.quote(key, safe="")}:
+        if k:
+            text = text.replace(k, "***")
+    return text
+
+
 def _api_page(key: str, page: int) -> tuple[list[dict], int]:
     query = urllib.parse.urlencode(
         {"serviceKey": key, "pageNo": page, "numOfRows": NUM_OF_ROWS, "returnType": "json"}
     )
     status, body = _http_get(f"{API_URL}?{query}")
     if status != 200:
-        raise CollectError(f"API page {page}: HTTP {status} {body[:200]!r}")
+        raise CollectError(_redact(f"API page {page}: HTTP {status} {body!r}", key)[:300])
     data = json.loads(body.decode("utf-8"))
     resp = data.get("response") or {}
     header = resp.get("header") or {}
     if str(header.get("resultCode", "00")) not in ("00", "0"):
-        raise CollectError(f"API page {page}: resultCode={header.get('resultCode')} {header.get('resultMsg')}")
+        raise CollectError(_redact(
+            f"API page {page}: resultCode={header.get('resultCode')} {header.get('resultMsg')}", key)[:300])
     body_ = resp.get("body") or {}
     total = int(body_.get("totalCount") or 0)
     items = (body_.get("items") or {}) or {}
@@ -95,26 +107,91 @@ def _api_page(key: str, page: int) -> tuple[list[dict], int]:
     return [strip_pii(i) for i in items], total
 
 
-def collect_api(key: str, *, retries: int = 6, sleep: float = 0.3, log=print) -> list[dict]:
-    first, total = _api_page(key, 1)
+def _is_complete(page: int, pages: int, total: int, got: int, page_total: int) -> bool:
+    if got >= min(NUM_OF_ROWS, total - (page - 1) * NUM_OF_ROWS):
+        return True
+    # 수집 중 원본 건수가 조금 줄면 마지막 페이지만 짧아진다. 빈 페이지는 여기서도 정상으로 보지 않는다.
+    return page == pages and 0 < got == page_total - (page - 1) * NUM_OF_ROWS
+
+
+def collect_api(key: str, *, retries: int = 6, sleep: float = 0.3, log=None,
+                short_waits=SHORT_PAGE_WAITS, budget: float = COLLECT_BUDGET_SEC) -> list[dict]:
+    """전체 페이지를 순차로 받는다.
+
+    오류 응답은 그 자리에서 다시 요청한다. 정상 응답인데 예상보다 적게 온 페이지(빈 목록 포함)는 모아 두었다가
+    끝까지 돈 뒤 간격을 늘려 가며 그 페이지만 다시 요청한다. 그래도 부족하면 전체를 실패시킨다.
+    """
+    log = log or (lambda m: print(m, flush=True))  # 파이프 출력에서도 바로 보이게
+    start = time.monotonic()
+    got: dict[int, list[dict]] = {}
+    totals: dict[int, int] = {}  # 페이지별 응답의 totalCount
+    total = pages = errors = 0
+
+    def short_pages() -> list[int]:
+        return [p for p in sorted(got) if not _is_complete(p, pages, total, len(got[p]), totals[p])]
+
+    def describe(ps: list[int]) -> str:
+        return ", ".join(
+            f"{p}페이지 {len(got[p])}/{min(NUM_OF_ROWS, total - (p - 1) * NUM_OF_ROWS)}건"
+            f"(응답 totalCount={totals[p]})" for p in ps)
+
+    def check_budget(wait: float = 0) -> None:
+        elapsed = time.monotonic() - start
+        if elapsed + wait > budget:
+            raise CollectError(f"수집 시간 초과: {elapsed:.0f}초 경과(상한 {budget:.0f}초), "
+                               f"{len(got)}/{pages} 페이지 받음, 부족한 페이지: {describe(short_pages()) or '없음'}")
+
+    def fetch(page: int) -> tuple[list[dict], int]:
+        nonlocal errors
+        for attempt in range(1, retries + 1):
+            check_budget()
+            try:
+                items, page_total = _api_page(key, page)
+                if page == 1 and page_total <= 0:
+                    raise CollectError("API page 1: totalCount 가 없거나 0")
+                return items, page_total
+            except (CollectError, OSError, http.client.HTTPException, ValueError) as e:
+                errors += 1
+                msg = _redact(f"{type(e).__name__}: {e}", key)
+                if attempt == retries:
+                    raise CollectError(f"page {page} 실패({retries}회): {msg}") from None
+                log(f"  {page}페이지 오류({attempt}/{retries}), 다시 요청: {msg}")
+                check_budget(5 * attempt)
+                time.sleep(5 * attempt)  # 게이트웨이 504(SERVICETIMEOUT) 가 간헐적으로 난다
+        raise AssertionError("unreachable")
+
+    first, total = fetch(1)
+    got[1], totals[1] = first, total
     pages = math.ceil(total / NUM_OF_ROWS)
     log(f"API totalCount={total}, pages={pages}")
-    items = list(first)
     for page in range(2, pages + 1):
-        for attempt in range(1, retries + 1):
-            try:
-                got, _ = _api_page(key, page)
-                break
-            except (CollectError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
-                if attempt == retries:
-                    raise CollectError(f"page {page} 실패({retries}회): {e}") from e
-                time.sleep(5 * attempt)  # 게이트웨이 504(SERVICETIMEOUT) 가 간헐적으로 난다
-        items.extend(got)
-        if page % 20 == 0:
-            log(f"  {page}/{pages} pages, {len(items)} items")
         time.sleep(sleep)
+        got[page], totals[page] = fetch(page)
+        if page % 20 == 0:
+            log(f"  {page}/{pages} pages, {sum(map(len, got.values()))} items, "
+                f"{time.monotonic() - start:.0f}s, 오류 재시도 {errors}회")
+
+    for n, wait in enumerate(short_waits, 1):
+        short = short_pages()
+        if not short:
+            break
+        log(f"  덜 온 페이지 {len(short)}개, {wait}초 뒤 다시 요청({n}/{len(short_waits)}): {describe(short)}")
+        check_budget(wait)
+        time.sleep(wait)
+        for page in short:
+            items, page_total = fetch(page)
+            if len(items) >= len(got[page]):
+                got[page], totals[page] = items, page_total
+            time.sleep(sleep)
+
+    items = [i for p in sorted(got) for i in got[p]]
+    short = short_pages()
+    if short:
+        raise CollectError(f"수집 건수 부족: {len(items)} < totalCount {total}, "
+                           f"{len(short_waits)}회 다시 요청해도 부족한 페이지: {describe(short)}")
     if len(items) < total * 0.99:
         raise CollectError(f"수집 건수 부족: {len(items)} < totalCount {total}")
+    log(f"  수집 완료 {len(items)}건, {time.monotonic() - start:.0f}s, 오류 재시도 {errors}회")
     return items
 
 
@@ -155,7 +232,7 @@ def collect_file(*, retries: int = 3) -> list[dict]:
     raise CollectError(f"전국 CSV 다운로드 실패: {last}")
 
 
-def collect(source: str = "auto", *, log=print) -> tuple[str, list[dict]]:
+def collect(source: str = "auto", *, log=None) -> tuple[str, list[dict]]:
     key = os.environ.get(KEY_ENV, "").strip()
     if source == "auto":
         source = "api" if key else "file"
