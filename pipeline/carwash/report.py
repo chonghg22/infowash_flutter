@@ -34,6 +34,29 @@ def write_csv(plan: dict, path: str) -> None:
             })
 
 
+def _cap_notice(plan: dict) -> list[str]:
+    """자동 폐업 상한을 넘은 달의 안내. 보류된 행은 다음 달에도 다시 세어지므로 저절로 풀리지 않는다."""
+    n, cap = plan["stats"].get("held_cap"), plan["stats"].get("close_cap")
+    if not n:
+        return []
+    return [
+        "## 자동 폐업 상한 초과 — 사람이 승인해야 풀림",
+        "",
+        f"폐업 후보가 {n}곳으로 상한 {cap}곳을 넘어 전부 보류했다. 보류한 곳은 다음 달에도 다시 세어지므로,"
+        " 원본에 돌아오거나 사람이 승인할 때까지 이후 폐업도 계속 보류될 수 있다.",
+        "",
+        "1. 원본이 덜 수집된 것은 아닌지 먼저 본다(위 원본 전체 건수를 지난달과 비교). 누락이면 승인하지 말고 다음 수집을 기다린다.",
+        "2. `changes.csv` 에서 사유가 `자동 폐업` 으로 시작하는 행을 확인하고, 실제 폐업인 행의 seq 만 승인한다.",
+        "",
+        "```",
+        f"python -m pipeline.carwash decide --plan data/carwash/releases/{plan['release']['id']}/plan.json --decision apply --seq 12,34",
+        "```",
+        "",
+        "3. 전부 확인했다면 `--seq` 대신 `--reason-prefix \"자동 폐업\"` 으로 한 번에 승인할 수 있다.",
+        "",
+    ]
+
+
 def render_markdown(plan: dict, *, csv_name: str = "changes.csv", pending_reports: dict | None = None,
                     title_note: str = "", examples: int = 8) -> str:
     rel, counts, stats = plan["release"], plan["counts"], plan["stats"]
@@ -69,6 +92,7 @@ def render_markdown(plan: dict, *, csv_name: str = "changes.csv", pending_report
         f"- 수집 경로: {rel.get('source') or '-'} ({rel.get('collected_at') or '-'})",
         f"- 전체 목록: `{csv_name}` (decision=hold 는 반영 안 됨. 반영하려면 plan.json 해당 항목 decision 을 apply 로)",
         "",
+        *_cap_notice(plan),
         "## 시도별",
         "",
         "| 시도 | " + " | ".join(CATS) + " |",
