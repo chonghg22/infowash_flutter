@@ -73,6 +73,7 @@ class _MapNearbyNotifier extends AsyncNotifier<List<CarWash>> {
   List<CarWash>? _cache;
   double? _cacheLat;
   double? _cacheLng;
+  double? _cacheRadiusKm;
 
   /// 가장 최근 검색 번호. 늦게 끝난 이전 검색이 새 결과를 덮지 못하게 한다.
   int _latest = 0;
@@ -88,7 +89,11 @@ class _MapNearbyNotifier extends AsyncNotifier<List<CarWash>> {
     final request = ++_latest;
     if (params == null) return _cache ?? [];
 
-    if (_cache != null && _isSameLocation(params.lat, params.lng)) {
+    // 반경이 달라졌거나 앞선 결과가 0곳이면 새 결과를 기다린다. 그대로 돌려주면
+    // 아직 찾지 않은 범위를 '없다'고 말하게 된다.
+    if ((_cache?.isNotEmpty ?? false) &&
+        _cacheRadiusKm == params.radiusKm &&
+        _isSameLocation(params.lat, params.lng)) {
       // 캐시 즉시 반환 후 백그라운드에서 업데이트
       Future.delayed(Duration.zero, () async {
         try {
@@ -122,6 +127,7 @@ class _MapNearbyNotifier extends AsyncNotifier<List<CarWash>> {
     _cache = result;
     _cacheLat = params.lat;
     _cacheLng = params.lng;
+    _cacheRadiusKm = params.radiusKm;
     debugPrint('[mapNearbyCarWashesProvider] fetched ${result.length}개');
     return result;
   }

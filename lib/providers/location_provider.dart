@@ -21,10 +21,15 @@ class LocationFailure implements Exception {
 
 // ── LocationNotifier (AsyncNotifier) ─────────────────────────────────────────
 class LocationNotifier extends AsyncNotifier<Position?> {
+  /// 앱을 켤 때는 권한 창을 띄우지 않는다. 허용한 적이 없으면 null(아직 모름)이고,
+  /// 사용자가 '내 위치로 찾기'를 누르면 [refresh]가 권한을 요청한다.
   @override
-  Future<Position?> build() => _fetch();
+  Future<Position?> build() => _fetch(ask: false);
 
-  Future<Position?> _fetch() async {
+  Future<Position?> _fetch({required bool ask}) async {
+    var permission = await Geolocator.checkPermission();
+    if (!ask && !_isGranted(permission)) return null;
+
     // 위치 서비스 활성화 확인
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
@@ -32,8 +37,6 @@ class LocationNotifier extends AsyncNotifier<Position?> {
       throw const LocationFailure(LocationProblem.serviceOff);
     }
 
-    // 권한 확인 및 요청
-    var permission = await Geolocator.checkPermission();
     var step = 'already';
     if (permission == LocationPermission.denied) {
       step = 'requested';
@@ -68,15 +71,31 @@ class LocationNotifier extends AsyncNotifier<Position?> {
     );
   }
 
+  static bool _isGranted(LocationPermission p) =>
+      p == LocationPermission.always || p == LocationPermission.whileInUse;
+
   Future<void>? _refreshing;
 
   /// 위치 새로고침. 이미 하는 중이면 그 결과를 기다린다.
-  Future<void> refresh() =>
-      _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
+  /// [ask]가 false면 권한이 없어도 요청하지 않는다(설정에서 돌아왔을 때).
+  Future<void> refresh({bool ask = true}) =>
+      _refreshing ??= _refresh(ask).whenComplete(() => _refreshing = null);
 
-  Future<void> _refresh() async {
+  Future<void> _refresh(bool ask) async {
     state = const AsyncLoading();
-    state = await AsyncValue.guard(_fetch);
+    state = await AsyncValue.guard(() => _fetch(ask: ask));
+  }
+
+  /// 길찾기 출발지로 쓸 위치. 앱을 켠 뒤 이동했을 수 있어 휴대폰이 아는
+  /// 최근 위치를 먼저 쓴다. 위치를 모르는 상태면 null.
+  Future<Position?> forDirections() async {
+    final known = state.valueOrNull;
+    if (known == null) return null;
+    try {
+      return await Geolocator.getLastKnownPosition() ?? known;
+    } catch (_) {
+      return known;
+    }
   }
 }
 

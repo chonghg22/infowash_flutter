@@ -7,13 +7,9 @@ import 'package:go_router/go_router.dart';
 import '../../../core/analytics/analytics.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/region.dart';
 import '../../../providers/list_provider.dart';
 import '../../widgets/car_wash_card.dart';
-
-const _cityChips = [
-  '서울', '부산', '대구', '인천', '광주', '대전', '울산',
-  '세종', '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주',
-];
 
 class ListScreen extends ConsumerStatefulWidget {
   const ListScreen({super.key});
@@ -28,6 +24,18 @@ class _ListScreenState extends ConsumerState<ListScreen> {
     text: ref.read(listFilterStateProvider).searchQuery,
   );
   Timer? _searchLogTimer;
+
+  /// 지금 고른 시·도 칩. 지도에서 지역을 골라 들어오면 화면 밖에 있을 수 있다.
+  final _selectedCityKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final chip = _selectedCityKey.currentContext;
+      if (chip != null) Scrollable.ensureVisible(chip, alignment: 0.5);
+    });
+  }
 
   @override
   void dispose() {
@@ -96,8 +104,8 @@ class _ListScreenState extends ConsumerState<ListScreen> {
     final districts = filter.selectedCity != null
         ? ref.watch(districtListProvider(filter.selectedCity!))
         : <String>[];
-    // 기본 글자 크기에서 44. 글자를 키우면 칩이 잘리지 않게 함께 커진다.
-    final chipRowHeight = 24 + MediaQuery.textScalerOf(context).scale(20);
+    // 기본 글자 크기에서 48. 글자를 키우면 칩이 잘리지 않게 함께 커진다.
+    final chipRowHeight = 28 + MediaQuery.textScalerOf(context).scale(20);
 
     return Scaffold(
       appBar: AppBar(title: const Text('세차장 목록')),
@@ -141,10 +149,11 @@ class _ListScreenState extends ConsumerState<ListScreen> {
           // ── 1단계: 시/도 선택 칩 ────────────────────────────────
           SizedBox(
             height: chipRowHeight,
-            child: ListView(
+            // 화면 밖의 칩으로도 옮겨 갈 수 있게 17개를 모두 만들어 둔다.
+            child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              children: [
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 // 전체 칩
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
@@ -154,7 +163,10 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                     onTap: () => _selectCity(null),
                   ),
                 ),
-                ..._cityChips.map((city) => Padding(
+                ...cityNames.map((city) => Padding(
+                      key: filter.selectedCity == city
+                          ? _selectedCityKey
+                          : null,
                       padding: const EdgeInsets.only(right: 8),
                       child: _CityChip(
                         label: city,
@@ -164,7 +176,7 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                             : _selectCity(city),
                       ),
                     )),
-              ],
+              ]),
             ),
           ),
 
@@ -385,7 +397,7 @@ class _CityChip extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
           // 보이는 크기는 그대로 두고 줄 높이 전체를 누를 수 있게 한다.
-          margin: const EdgeInsets.symmetric(vertical: 6),
+          margin: const EdgeInsets.symmetric(vertical: 8),
           padding:
               const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
           decoration: BoxDecoration(
@@ -434,7 +446,7 @@ class _DistrictChip extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
           // 보이는 크기는 그대로 두고 줄 높이 전체를 누를 수 있게 한다.
-          margin: const EdgeInsets.symmetric(vertical: 6),
+          margin: const EdgeInsets.symmetric(vertical: 8),
           padding:
               const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           decoration: BoxDecoration(

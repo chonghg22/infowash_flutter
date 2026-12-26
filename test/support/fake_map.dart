@@ -5,7 +5,7 @@ import 'package:flutter_naver_map/flutter_naver_map.dart';
 
 /// 네이버 지도 대신 쓰는 가짜 지도. 카메라와 마커만 흉내 낸다.
 class FakeMap {
-  final controller = FakeMapController();
+  late final controller = FakeMapController(() => _onCameraIdle?.call());
   void Function(NaverMapController)? _onMapReady;
   void Function(NCameraUpdateReason, bool)? _onCameraChange;
   VoidCallback? _onCameraIdle;
@@ -36,6 +36,9 @@ class FakeMap {
 }
 
 class FakeMapController implements NaverMapController {
+  FakeMapController(this._onMoved);
+  final VoidCallback _onMoved;
+
   NCameraPosition position =
       const NCameraPosition(target: NLatLng(37.5665, 126.978), zoom: 12);
 
@@ -54,6 +57,15 @@ class FakeMapController implements NaverMapController {
   @override
   Future<bool> updateCamera(NCameraUpdate update) async {
     cameraUpdates++;
+    final to = update.toNPayload().map;
+    final target = to['target'] as Map?;
+    position = NCameraPosition(
+      target: target == null
+          ? position.target
+          : NLatLng(target['lat'] as double, target['lng'] as double),
+      zoom: to['zoom'] as double? ?? position.zoom,
+    );
+    _onMoved();
     return false;
   }
 

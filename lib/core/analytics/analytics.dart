@@ -18,6 +18,7 @@ import 'umami_client.dart';
 /// | app_open | first(true/false) |
 /// | location_permission | result(granted/denied/denied_forever/service_off), step(already/requested) |
 /// | map_results | result(zero/some), first — 세션 첫 결과와, 0건↔1건 이상이 바뀔 때만 |
+/// | location_guide | from(first/denied/denied_forever/service_off/unavailable/zero), choice(my_location/region/widen/nearest_list) |
 /// | list_search | kind(text/city/district), result(zero/some/pending) |
 /// | detail_view | - |
 /// | directions_click | target(naver_app/store) |
@@ -100,6 +101,10 @@ class Analytics {
     _lastPermission = key;
     _track('location_permission', {'result': result, 'step': step});
   }
+
+  /// 위치 안내 카드·지역 고르기에서 무엇을 골랐는지. 고른 지역 이름은 보내지 않는다.
+  void locationGuide({required String from, required String choice}) =>
+      _track('location_guide', {'from': from, 'choice': choice});
 
   /// 지도 주변 검색 결과. 카메라 이동마다 보내지 않도록 세션 첫 결과와
   /// 0건 ↔ 1건 이상이 바뀔 때만 보낸다.

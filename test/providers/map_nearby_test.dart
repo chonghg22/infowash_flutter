@@ -28,15 +28,15 @@ void main() {
     final container = ProviderContainer();
     addTearDown(container.dispose);
     container.listen(mapNearbyCarWashesProvider, (_, __) {});
-    void moveTo(double lat, double radius) =>
-        container.read(mapSearchParamsProvider.notifier).state =
-            (lat: lat, lng: 127, radiusKm: radius);
+    void moveTo(double lat) => container
+        .read(mapSearchParamsProvider.notifier)
+        .state = (lat: lat, lng: 127, radiusKm: 5);
 
-    moveTo(37.5, 5);
+    moveTo(37.5);
     await settle();
-    moveTo(37.5, 10); // 같은 중심에서 축소 → 캐시를 보여 주며 뒤에서 갱신
+    moveTo(37.501); // 바로 옆 → 캐시를 보여 주며 뒤에서 갱신
     await settle();
-    moveTo(36, 5); // 다른 곳으로 이동
+    moveTo(36); // 다른 곳으로 이동
     await settle();
     expect(container.read(mapNearbyCarWashesProvider).value!.single.id, 'b');
 
