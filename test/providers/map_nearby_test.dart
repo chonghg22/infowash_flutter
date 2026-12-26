@@ -9,8 +9,7 @@ import 'package:infowash/providers/car_wash_provider.dart';
 import '../support/fake_backend.dart';
 
 void main() {
-  Future<void> settle() =>
-      Future<void>.delayed(const Duration(milliseconds: 20));
+  const settle = FakeBackend.idle;
 
   test('늦게 끝난 이전 위치의 응답이 새 위치 결과를 덮지 않는다', () async {
     final backend = await FakeBackend.start();

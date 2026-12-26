@@ -44,9 +44,23 @@ class FakeBackend {
     );
     addTearDown(() => Supabase.instance.dispose());
     // initialize가 기다리지 않고 돌리는 세션 복구가 끝나게 한다.
-    await Future<void>.delayed(const Duration(milliseconds: 10));
+    await idle();
     return backend;
   }
+
+  /// 앞서 보낸 요청의 응답이 모두 풀릴 때까지 기다린다.
+  ///
+  /// Supabase는 응답 JSON을 한 개의 isolate에서 순서대로 푼다. 정해진 시간을 기다리면
+  /// 컴퓨터가 바쁠 때 실패하므로, 뒤에 요청을 하나 더 보내 그 차례가 오는 것으로 확인한다.
+  /// 응답을 받아 다시 요청하는 흐름까지 끝나도록 몇 번 되풀이한다.
+  static Future<void> idle() async {
+    for (var i = 0; i < 4; i++) {
+      await Supabase.instance.client.from(_idlePath).select();
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+  }
+
+  static const _idlePath = 'fake_backend_idle';
 
   static Map<String, dynamic> sessionJson() {
     String part(Map<String, dynamic> m) =>
@@ -83,6 +97,9 @@ class FakeBackend {
       requests.where((r) => r.url.path.endsWith(pathSuffix));
 
   Future<http.Response> _handle(http.Request request) async {
+    if (request.url.path.endsWith(_idlePath)) {
+      return http.Response('[]', 200, request: request);
+    }
     requests.add(request);
     for (final e in _handlers.entries) {
       if (request.url.path.endsWith(e.key)) {

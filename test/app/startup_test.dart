@@ -27,7 +27,11 @@ void main() {
 
     await tester.runAsync(() async {
       app.main();
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+      // 앱이 뜨거나(성공) 5초가 지날 때까지(실패) 기다린다.
+      for (var i = 0; i < 100; i++) {
+        if (find.byType(app.InfoWashApp).evaluate().isNotEmpty) break;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
     });
     await tester.pump();
     expect(find.byType(app.InfoWashApp), findsOneWidget);

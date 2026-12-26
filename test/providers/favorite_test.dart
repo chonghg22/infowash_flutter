@@ -76,7 +76,7 @@ void main() {
     final c = makeContainer();
     c.listen(favoriteProvider, (_, __) {});
     await c.read(favoriteProvider.future);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await FakeBackend.idle();
 
     final list = c.read(favoriteProvider).value!;
     expect(list.map((e) => e.id), ['keep', 'gone', 'unknown']);
@@ -93,7 +93,7 @@ void main() {
     final c = makeContainer();
     c.listen(favoriteProvider, (_, __) {});
     await c.read(favoriteProvider.future);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await FakeBackend.idle();
     expect(c.read(favoriteProvider).value!.single.id, 'a');
   });
 }

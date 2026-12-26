@@ -6,6 +6,7 @@ import 'package:infowash/core/router/app_router.dart';
 import 'package:infowash/core/theme/app_theme.dart';
 import 'package:infowash/presentation/screens/home/home_map.dart';
 
+import 'fake_backend.dart';
 import 'fake_map.dart';
 
 /// 실제 라우터로 앱을 띄우고 [location]으로 이동한다.
@@ -50,9 +51,7 @@ Future<ProviderContainer> pumpApp(
 /// 무한 로딩 표시가 있어도 끝나도록 pumpAndSettle은 쓰지 않는다.
 Future<void> settle(WidgetTester tester, [int rounds = 8]) async {
   for (var i = 0; i < rounds; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 5)),
-    );
+    await tester.runAsync(FakeBackend.idle);
     await tester.pump(const Duration(milliseconds: 100));
   }
 }

@@ -46,7 +46,7 @@ void main() {
     c.listen(locationNotifierProvider, (_, __) {});
     List<CarWash>? list;
     c.listen(filteredCarWashListProvider, (_, v) => list = v.valueOrNull);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await FakeBackend.idle();
 
     // 위치를 모를 때: 서울시청 기준 거리를 내 거리처럼 보여 주지 않는다.
     expect(list, hasLength(2));
@@ -55,7 +55,7 @@ void main() {
 
     ready = true;
     await c.read(locationNotifierProvider.notifier).refresh();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await FakeBackend.idle();
     expect(list!.first.id, 'south');
     expect(list!.first.distanceM, closeTo(0, 1));
     expect(backend.to('/car_wash').length, requests);

@@ -15,8 +15,7 @@ void main() {
     return c;
   }
 
-  Future<void> settle() =>
-      Future<void>.delayed(const Duration(milliseconds: 30));
+  const settle = FakeBackend.idle;
 
   test('오프라인에서 로그아웃해도 로그인 오류 상태로 남지 않는다', () async {
     final backend = await FakeBackend.start(signedIn: true);

@@ -19,7 +19,7 @@ void main() {
     c.listen(filteredCarWashListProvider, (_, __) {});
     c.read(listFilterStateProvider.notifier).state =
         ListFilterState(searchQuery: q);
-    await Future<void>.delayed(const Duration(milliseconds: 10));
+    await FakeBackend.idle();
     return [
       for (final e in c.read(filteredCarWashListProvider).value!) e.id,
     ];
