@@ -64,10 +64,11 @@ class LocationNotifier extends AsyncNotifier<Position?> {
       return lastKnown;
     }
 
-    // 처음 실행: 저정밀로 빠르게 가져오기
+    // 저장된 위치가 없다(처음 실행). 저정밀 요청은 휴대폰에 캐시된 위치가 없으면
+    // 답이 없을 수 있으므로 GPS와 Wi-Fi를 모두 쓰는 요청으로 첫 위치를 받는다.
     return Geolocator.getCurrentPosition(
-      desiredAccuracy: LocationAccuracy.low,
-      timeLimit: const Duration(seconds: 10),
+      desiredAccuracy: LocationAccuracy.high,
+      timeLimit: const Duration(seconds: 15),
     );
   }
 
@@ -87,14 +88,13 @@ class LocationNotifier extends AsyncNotifier<Position?> {
   }
 
   /// 길찾기 출발지로 쓸 위치. 앱을 켠 뒤 이동했을 수 있어 휴대폰이 아는
-  /// 최근 위치를 먼저 쓴다. 위치를 모르는 상태면 null.
+  /// 최근 위치를 먼저 쓴다. 권한이 없거나 위치를 모르면 null.
   Future<Position?> forDirections() async {
-    final known = state.valueOrNull;
-    if (known == null) return null;
     try {
-      return await Geolocator.getLastKnownPosition() ?? known;
+      if (!_isGranted(await Geolocator.checkPermission())) return null;
+      return await Geolocator.getLastKnownPosition() ?? state.valueOrNull;
     } catch (_) {
-      return known;
+      return state.valueOrNull;
     }
   }
 }

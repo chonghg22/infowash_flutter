@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -47,6 +49,10 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
 
   /// 지금 지도에 그려 둔 세차장
   Set<CarWash> _drawn = const {};
+
+  /// 이 화면 안에서만 쓰는 안내 띠. 앱 전체 것을 쓰면 상세 화면까지 따라가
+  /// 아래쪽 버튼을 가린다.
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
 
   /// '재시도'를 눌렀으면 또 실패했을 때도 알린다.
   bool _retrying = false;
@@ -428,9 +434,13 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
       }
       final notify = next.hasError && (_retrying || !(prev?.hasError ?? false));
       _retrying = false;
+      if (!next.hasError) _messenger.currentState?.clearSnackBars();
       if (notify) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        _messenger.currentState?.clearSnackBars();
+        _messenger.currentState?.showSnackBar(
           SnackBar(
+            // 버튼이 있으면 기본값이 '닫을 때까지 유지'다.
+            persist: false,
             content: const Text('주변 세차장을 불러오지 못했어요'),
             action: SnackBarAction(
               label: '재시도',
@@ -468,14 +478,16 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
       params: params,
       nearby: nearbyAsync,
     );
+    final cardHeight =
+        _MiniCarWashCard.heightOf(MediaQuery.of(context));
     // 카드 아래로 네이버 로고가 보이게 띄운다.
     final bottomOffset = selectedCarWash != null
-        ? 250.0
+        ? math.max(250.0, cardHeight + 16)
         : guideCard != null
             ? 40.0
             : 100.0;
 
-    return Scaffold(
+    final scaffold = Scaffold(
       body: Stack(
         children: [
           // ── 네이버 지도 ────────────────────────────────────────────────────
@@ -547,11 +559,15 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
                               Icon(Icons.search,
                                   color: AppTheme.primary, size: 20),
                               SizedBox(width: 8),
-                              Text(
-                                '세차장 검색',
-                                style: TextStyle(
-                                  color: AppTheme.textSecondary,
-                                  fontSize: 15,
+                              Expanded(
+                                child: Text(
+                                  '세차장 검색',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: AppTheme.textSecondary,
+                                    fontSize: 15,
+                                  ),
                                 ),
                               ),
                             ],
@@ -599,24 +615,26 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
                         // 내 주변으로 오해하지 않게 숨긴다.
                         child: askFirst
                             ? const SizedBox.shrink()
-                            : nearbyAsync.when(
-                                data: (list) => list.isEmpty || params == null
-                                    ? const SizedBox.shrink()
-                                    : _CountBadge(
-                                        count: list.length,
-                                        radiusKm: params.radiusKm.toInt(),
-                                        atMyLocation: atMyLocation,
+                            : location.isLoading
+                                ? const _LocatingBadge()
+                                : nearbyAsync.when(
+                                    data: (list) => list.isEmpty || params == null
+                                        ? const SizedBox.shrink()
+                                        : _CountBadge(
+                                            count: list.length,
+                                            radiusKm: params.radiusKm.toInt(),
+                                            atMyLocation: atMyLocation,
+                                          ),
+                                    loading: () => const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: AppTheme.primary,
                                       ),
-                                loading: () => const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: AppTheme.primary,
+                                    ),
+                                    error: (_, __) => const SizedBox.shrink(),
                                   ),
-                                ),
-                                error: (_, __) => const SizedBox.shrink(),
-                              ),
                       ),
                     ),
                     FloatingActionButton.small(
@@ -645,49 +663,110 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
 
           // ── 선택된 세차장 미니 카드 ────────────────────────────────────────
           if (selectedCarWash != null)
-            DraggableScrollableSheet(
-              initialChildSize: 0.22,
-              minChildSize: 0.12,
-              maxChildSize: 0.45,
-              snap: true,
-              snapSizes: const [0.22, 0.45],
-              builder: (ctx, scrollController) {
-                return Container(
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius:
-                        BorderRadius.vertical(top: Radius.circular(20)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black12,
-                        blurRadius: 12,
-                        offset: Offset(0, -2),
-                      ),
-                    ],
-                  ),
-                  child: SingleChildScrollView(
-                    controller: scrollController,
-                    child: _MiniCarWashCard(
-                      carWash: selectedCarWash,
-                      // 서버가 준 거리는 지도 중심에서 잰 값이라 쓰지 않는다.
-                      distanceM: here == null
-                          ? null
-                          : Geolocator.distanceBetween(
-                              here.latitude,
-                              here.longitude,
-                              selectedCarWash.lat,
-                              selectedCarWash.lng,
-                            ),
-                      onTap: () =>
-                          context.push('/detail/${selectedCarWash.id}'),
-                      onClose: () =>
-                          setState(() => _selectedCarWash = null),
+            LayoutBuilder(builder: (context, box) {
+              // 글자를 키우면 '상세 보기'까지 보이도록 처음 높이도 키운다.
+              final initial = (cardHeight / box.maxHeight).clamp(0.22, 0.9);
+              final expanded = math.max(0.45, initial);
+              return DraggableScrollableSheet(
+                key: ValueKey(initial),
+                initialChildSize: initial,
+                minChildSize: 0.12,
+                maxChildSize: expanded,
+                snap: true,
+                snapSizes: [initial, if (expanded > initial) expanded],
+                builder: (ctx, scrollController) {
+                  return Container(
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      borderRadius:
+                          BorderRadius.vertical(top: Radius.circular(20)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black12,
+                          blurRadius: 12,
+                          offset: Offset(0, -2),
+                        ),
+                      ],
                     ),
-                  ),
-                );
-              },
-            ),
+                    child: SingleChildScrollView(
+                      controller: scrollController,
+                      child: _MiniCarWashCard(
+                        carWash: selectedCarWash,
+                        // 서버가 준 거리는 지도 중심에서 잰 값이라 쓰지 않는다.
+                        distanceM: here == null
+                            ? null
+                            : Geolocator.distanceBetween(
+                                here.latitude,
+                                here.longitude,
+                                selectedCarWash.lat,
+                                selectedCarWash.lng,
+                              ),
+                        onTap: () =>
+                            context.push('/detail/${selectedCarWash.id}'),
+                        onClose: () =>
+                            setState(() => _selectedCarWash = null),
+                      ),
+                    ),
+                  );
+                },
+              );
+            }),
         ],
+      ),
+    );
+    // 지도에는 상단 바가 없어, 다른 탭의 흰 상태 표시줄 글자가 남지 않게 정한다.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+      ),
+      child: ScaffoldMessenger(key: _messenger, child: scaffold),
+    );
+  }
+}
+
+// ── 위치를 찾는 중 ─────────────────────────────────────────────────────────────
+class _LocatingBadge extends StatelessWidget {
+  const _LocatingBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withAlpha(30),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AppTheme.primary,
+              ),
+            ),
+            SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                '내 위치를 찾고 있어요',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -750,6 +829,18 @@ class _MiniCarWashCard extends StatelessWidget {
   final double? distanceM;
   final VoidCallback onTap;
   final VoidCallback onClose;
+
+  /// 손잡이부터 '상세 보기'까지 모두 보이는 높이(어림값).
+  static double heightOf(MediaQueryData media) {
+    final scaler = media.textScaler;
+    double line(double size) => scaler.scale(size) * 1.5;
+    // 글자가 크거나 화면이 좁으면 거리와 기준일이 두 줄로 나뉜다.
+    final twoLines = scaler.scale(10) > 13 || media.size.width < 350;
+    final badge = twoLines ? line(10) + 8 : 0;
+    final info = line(16) + 4 + line(12) + 6 + line(12) + 4 + badge;
+    final button = math.max(48.0, line(16) + 16);
+    return 32 + math.max(64.0, info) + 12 + button + 12;
+  }
 
   String _formatDistance(double m) {
     if (m < 1000) return '${m.toInt()}m';
@@ -824,25 +915,31 @@ class _MiniCarWashCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       const SizedBox(height: 6),
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          if (distanceM != null) ...[
-                            const Icon(
-                              Icons.place,
-                              size: 13,
-                              color: AppTheme.primary,
+                          if (distanceM != null)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.place,
+                                  size: 13,
+                                  color: AppTheme.primary,
+                                ),
+                                const SizedBox(width: 2),
+                                Text(
+                                  _formatDistance(distanceM!),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 2),
-                            Text(
-                              _formatDistance(distanceM!),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppTheme.primary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
                           const DataReleaseBadge(),
                         ],
                       ),

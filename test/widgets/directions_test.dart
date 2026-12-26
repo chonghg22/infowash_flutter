@@ -3,46 +3,42 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:infowash/core/utils/map_apps.dart';
 import 'package:infowash/data/models/car_wash.dart';
-import 'package:infowash/providers/location_provider.dart';
 
 import '../support/fake_backend.dart';
 import '../support/pump_app.dart';
 
-final _here = Position(
-  latitude: 37.4,
-  longitude: 127.1,
-  timestamp: DateTime(2026),
-  accuracy: 1,
-  altitude: 0,
-  altitudeAccuracy: 0,
-  heading: 0,
-  headingAccuracy: 0,
-  speed: 0,
-  speedAccuracy: 0,
-);
-
-class _Location extends LocationNotifier {
-  _Location(this.position);
-  final Position? position;
-  @override
-  Future<Position?> build() async => position;
-}
+const _here = {
+  'latitude': 37.4,
+  'longitude': 127.1,
+  'timestamp': 0,
+  'accuracy': 1.0,
+  'altitude': 0.0,
+  'heading': 0.0,
+  'speed': 0.0,
+  'speed_accuracy': 0.0,
+};
 
 void main() {
   /// 즐겨찾기 한 곳이 있는 화면을 연다.
   Future<void> openFavorites(
     WidgetTester tester, {
-    Position? here,
+    Map<String, Object>? here,
     String? phone = '02-1234-5678',
     double textScale = 1,
     Map<String, Object> prefs = const {},
   }) async {
     const channel = MethodChannel('flutter.baseflow.com/geolocator');
     final m = tester.binding.defaultBinaryMessenger;
-    m.setMockMethodCallHandler(channel, (_) async => null);
+    m.setMockMethodCallHandler(
+      channel,
+      (call) async => switch (call.method) {
+        'checkPermission' => here == null ? 0 : 2,
+        'getLastKnownPosition' => here,
+        _ => null,
+      },
+    );
     addTearDown(() => m.setMockMethodCallHandler(channel, null));
     await tester.runAsync(() => FakeBackend.start(prefs: {
           ...prefs,
@@ -55,9 +51,6 @@ void main() {
       location: '/favorite',
       base: '/favorite',
       textScale: textScale,
-      overrides: [
-        locationNotifierProvider.overrideWith(() => _Location(here)),
-      ],
     );
   }
 

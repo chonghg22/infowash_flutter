@@ -16,6 +16,8 @@ class CarWashCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final firstImage =
         carWash.images.isNotEmpty ? carWash.images.first : null;
+    // 글자가 크면 이름 옆에 자리가 없으므로 기준일을 아래 줄로 내린다.
+    final large = MediaQuery.textScalerOf(context).scale(10) > 13;
 
     return Card(
       child: Padding(
@@ -55,12 +57,14 @@ class CarWashCard extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                             fontSize: 15,
                           ),
-                          maxLines: 1,
+                          maxLines: large ? 2 : 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      const DataReleaseBadge(),
+                      if (!large) ...[
+                        const SizedBox(width: 8),
+                        const DataReleaseBadge(),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 4),
@@ -78,9 +82,12 @@ class CarWashCard extends StatelessWidget {
                   const SizedBox(height: 6),
 
                   // 거리 + 편의시설 태그
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      if (carWash.distanceM != null) ...[
+                      if (carWash.distanceM != null)
                         Text(
                           _formatDistance(carWash.distanceM!),
                           style: const TextStyle(
@@ -89,8 +96,7 @@ class CarWashCard extends StatelessWidget {
                             fontWeight: FontWeight.w500,
                           ),
                         ),
-                        const SizedBox(width: 8),
-                      ],
+                      if (large) const DataReleaseBadge(),
                     ],
                   ),
 

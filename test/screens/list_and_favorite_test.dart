@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:infowash/providers/data_release_provider.dart';
 import 'package:infowash/providers/list_provider.dart';
 
 import '../support/fake_backend.dart';
@@ -67,6 +69,44 @@ void main() {
       isSemantics(isButton: true, isSelected: true),
     );
     handle.dispose();
+  });
+
+  testWidgets('글자 200%에서도 목록 이름이 읽힐 만큼 보인다', (tester) async {
+    tester.view.physicalSize = const Size(360 * 3, 740 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final backend = (await tester.runAsync(FakeBackend.start))!;
+    backend.on('/car_wash', (req) => jsonResponse(
+        (req.url.queryParameters['offset'] ?? '0') == '0'
+            ? [carWashRow('a', name: '반짝이셀프세차')]
+            : []));
+    await pumpApp(tester, location: '/list', textScale: 2, overrides: [
+      dataReleaseDateProvider.overrideWith((_) async => DateTime(2026, 12)),
+    ]);
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('정보 기준일'), findsOneWidget);
+    final name = tester.renderObject<RenderParagraph>(find.text('반짝이셀프세차'));
+    expect(name.didExceedMaxLines, isFalse);
+  });
+
+  testWidgets('통신이 끊겨도 서버 주소를 로그에 남기지 않는다', (tester) async {
+    final logs = <String>[];
+    final original = debugPrint;
+    debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+    try {
+      final backend = (await tester.runAsync(() => FakeBackend.start(prefs: {
+            'favorite_car_washes': [jsonEncode(carWashRow('a', name: '워시존'))],
+          })))!;
+      backend.offline('/car_wash');
+      backend.offline('/data_release');
+      await pumpApp(tester, location: '/favorite', base: '/favorite');
+      await tester.tap(find.text('목록'));
+      await settle(tester);
+    } finally {
+      debugPrint = original;
+    }
+    expect(logs.where((l) => l.contains('[favorite]')), isNotEmpty);
+    expect(logs.where((l) => l.contains('fake.invalid')), isEmpty);
   });
 
   testWidgets('즐겨찾기를 밀어서 지워도 오류가 나지 않는다', (tester) async {

@@ -31,6 +31,15 @@ void main() {
     mock('flutter.baseflow.com/geolocator', (call) async => 0);
     mock('flutter_naver_map_sdk', (_) async => null);
 
+    // 첫 화면이 지도인데 시험 환경에는 네이버 지도가 없다. 그 오류만 넘긴다.
+    final onError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      final e = details.exception;
+      if (e is PlatformException && e.code == 'unsupportedPlatform') return;
+      onError?.call(details);
+    };
+    addTearDown(() => FlutterError.onError = onError);
+
     await tester.runAsync(() async {
       // 앱이 만드는 HTTP 클라이언트를 응답하지 않는 것으로 바꾼다.
       http.runWithClient(
@@ -61,5 +70,6 @@ void main() {
     expect(error, isA<TimeoutException>());
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 3));
+    FlutterError.onError = onError;
   });
 }

@@ -224,10 +224,10 @@ class _ListScreenState extends ConsumerState<ListScreen> {
           // ── 결과 수 + 현재 선택 지역 표시 ───────────────────────
           filteredAsync.when(
             data: (list) => Padding(
-              padding: const EdgeInsets.only(left: 16, right: 8),
+              padding: const EdgeInsets.only(left: 16, right: 4),
               child: Row(
                 children: [
-                  const SizedBox(height: 36),
+                  const SizedBox(height: 48),
                   Expanded(
                     child: Text(
                       _buildCountLabel(filter, list.length),
@@ -247,7 +247,7 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                         onTap: _resetAll,
                         child: const Padding(
                           padding: EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 10),
+                              horizontal: 12, vertical: 16),
                           child: Text(
                             '초기화',
                             style: TextStyle(
@@ -262,8 +262,8 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                 ],
               ),
             ),
-            loading: () => const SizedBox(height: 36),
-            error: (_, __) => const SizedBox(height: 36),
+            loading: () => const SizedBox(height: 48),
+            error: (_, __) => const SizedBox(height: 48),
           ),
 
           // ── 목록 본문 ─────────────────────────────────────────────
@@ -296,29 +296,32 @@ class _ListScreenState extends ConsumerState<ListScreen> {
               ),
               data: (list) {
                 if (list.isEmpty) {
+                  // 글자가 크고 화면이 작아도 초기화 버튼까지 내려갈 수 있게 한다.
                   return Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.search_off,
-                            size: 64,
-                            color: AppTheme.textSecondary),
-                        const SizedBox(height: 16),
-                        Text(
-                          _buildEmptyLabel(filter),
-                          style: const TextStyle(
-                            color: AppTheme.textSecondary,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w500,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.search_off,
+                              size: 64,
+                              color: AppTheme.textSecondary),
+                          const SizedBox(height: 16),
+                          Text(
+                            _buildEmptyLabel(filter),
+                            style: const TextStyle(
+                              color: AppTheme.textSecondary,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            textAlign: TextAlign.center,
                           ),
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 8),
-                        TextButton(
-                          onPressed: _resetAll,
-                          child: const Text('필터 초기화'),
-                        ),
-                      ],
+                          const SizedBox(height: 8),
+                          TextButton(
+                            onPressed: _resetAll,
+                            child: const Text('필터 초기화'),
+                          ),
+                        ],
+                      ),
                     ),
                   );
                 }
@@ -327,7 +330,7 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                   onRefresh: _refresh,
                   child: ListView.separated(
                     padding:
-                        const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                        const EdgeInsets.fromLTRB(16, 0, 16, 16),
                     itemCount: list.length,
                     separatorBuilder: (_, __) =>
                         const SizedBox(height: 12),

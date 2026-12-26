@@ -177,18 +177,23 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           // ── 이름 & 영업상태 ────────────────────────
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
+                          // 이름이 길거나 글자가 크면 기준일이 아랫줄로 내려간다.
+                          SizedBox(
+                            width: double.infinity,
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                Text(
                                   carWash.name,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineSmall,
+                                  style:
+                                      Theme.of(context).textTheme.headlineSmall,
                                 ),
-                              ),
-                              const DataReleaseBadge(large: true),
-                            ],
+                                const DataReleaseBadge(large: true),
+                              ],
+                            ),
                           ),
                           if (!carWash.isListed) ...[
                             const SizedBox(height: 12),

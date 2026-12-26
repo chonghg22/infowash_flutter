@@ -3,12 +3,14 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:infowash/core/router/app_router.dart';
 import 'package:infowash/presentation/screens/home/home_screen.dart';
 import 'package:infowash/presentation/screens/list/list_screen.dart';
 import 'package:infowash/providers/car_wash_provider.dart';
+import 'package:infowash/providers/data_release_provider.dart';
 import 'package:infowash/providers/list_provider.dart';
 import 'package:infowash/providers/location_guide_provider.dart';
 import 'package:infowash/providers/location_provider.dart';
@@ -367,6 +369,8 @@ void main() {
       await tester.tap(find.text('제주'));
       await settle(tester);
       expect(find.byType(ListScreen), findsOneWidget);
+      await tester.ensureVisible(find.text('필터 초기화'));
+      await tester.pump();
       await check();
       handle.dispose();
     });
@@ -458,6 +462,135 @@ void main() {
     await settle(tester, 20);
     expect(find.text('주변 세차장을 불러오지 못했어요'), findsOneWidget);
   });
+
+  group('검색 실패 안내 띠', () {
+    Future<(FakeBackend, FakeMap, ProviderContainer)> fail(
+      WidgetTester tester,
+    ) async {
+      final backend = (await tester.runAsync(FakeBackend.start))!;
+      _Gps();
+      backend.offline('/rpc/get_nearby_car_washes');
+      final map = FakeMap();
+      final c = await pumpApp(tester, location: home, base: home, map: map);
+      map.ready();
+      await settle(tester);
+      expect(find.byType(SnackBar), findsOneWidget);
+      return (backend, map, c);
+    }
+
+    testWidgets('시간이 지나면 저절로 닫히고 쌓이지 않는다', (tester) async {
+      final (_, map, _) = await fail(tester);
+      for (final lat in [36.0, 35.0]) {
+        map.drag(lat, 128);
+        await settle(tester);
+      }
+      await tester.tap(find.text('재시도'));
+      await settle(tester);
+      expect(find.byType(SnackBar), findsOneWidget);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(find.byType(SnackBar), findsNothing);
+      // 뒤에 줄 서 있던 것이 다시 나오지 않는다.
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('세차장을 찾으면 닫힌다', (tester) async {
+      final (backend, map, _) = await fail(tester);
+      backend.json('/rpc/get_nearby_car_washes', [carWashRow('a')]);
+      map.drag(36, 128);
+      await settle(tester);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('상세 화면이나 다른 탭으로 따라가지 않는다', (tester) async {
+      final (backend, _, c) = await fail(tester);
+      backend.json('/car_wash', [carWashRow('x')]);
+      c.read(appRouterProvider).push('/detail/x');
+      await settle(tester);
+      expect(find.text('길찾기'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      c.read(appRouterProvider).go('/favorite');
+      await settle(tester);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+  });
+
+  testWidgets('위치를 찾는 동안 진행 표시를 보이고, 찾으면 사라진다', (tester) async {
+    await tester.runAsync(FakeBackend.start);
+    final fix = Completer<Object?>();
+    _Gps()
+      ..permission = 0
+      ..afterRequest = 2
+      ..current = () => fix.future;
+    await pumpApp(tester, location: home, base: home);
+    await tester.tap(find.text('내 위치로 찾기'));
+    await settle(tester);
+    expect(find.text('내 위치를 찾고 있어요'), findsOneWidget);
+    expect(find.text('현재 위치를 찾지 못했어요'), findsNothing);
+    fix.complete(_pos(37.5, 127.0));
+    await settle(tester);
+    expect(find.text('내 위치를 찾고 있어요'), findsNothing);
+  });
+
+  testWidgets('다른 탭을 다녀와도 지도 위 상태 표시줄 글자가 어둡다', (tester) async {
+    phone(tester);
+    await tester.runAsync(FakeBackend.start);
+    _Gps();
+    final c = await pumpApp(tester, location: home, base: home);
+    for (final (path, brightness) in [
+      ('/list', Brightness.light),
+      (home, Brightness.dark),
+    ]) {
+      c.read(appRouterProvider).go(path);
+      await settle(tester);
+      expect(SystemChrome.latestStyle?.statusBarIconBrightness, brightness);
+    }
+  });
+
+  for (final (size, scale) in [
+    (const Size(411, 740), 1.0),
+    (const Size(360, 740), 2.0),
+    (const Size(320, 568), 2.0),
+  ]) {
+    testWidgets('지도 카드의 상세 보기가 ${size.width.toInt()} 폭·글자 $scale배에서 다 보인다',
+        (tester) async {
+      phone(tester, size);
+      final backend = (await tester.runAsync(FakeBackend.start))!;
+      _Gps();
+      backend.json('/rpc/get_nearby_car_washes',
+          [carWashRow('a', name: '아주아주 긴 이름의 셀프세차장 강남본점')]);
+      final map = FakeMap();
+      final c = await pumpApp(
+        tester,
+        location: home,
+        base: home,
+        map: map,
+        textScale: scale,
+        overrides: [
+          dataReleaseDateProvider.overrideWith((_) async => DateTime(2026, 12)),
+        ],
+      );
+      map.ready();
+      await settle(tester);
+      tester
+          .state<HomeScreenState>(find.byType(HomeScreen))
+          .selectCarWash(c.read(mapNearbyCarWashesProvider).value!.single);
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('정보 기준일'), findsOneWidget);
+      final button = tester.getRect(
+          find.widgetWithText(ElevatedButton, '상세 보기'));
+      final nav = tester.getRect(find.byType(BottomNavigationBar));
+      expect(button.bottom, lessThanOrEqualTo(nav.top));
+      expect(
+        tester.getRect(find.byTooltip('현재 위치로 이동')).bottom,
+        lessThanOrEqualTo(
+            tester.getRect(find.byType(DraggableScrollableSheet)).bottom),
+      );
+    });
+  }
 
   testWidgets('결과가 같으면 마커를 다시 그리지 않는다', (tester) async {
     final backend = (await tester.runAsync(FakeBackend.start))!;
