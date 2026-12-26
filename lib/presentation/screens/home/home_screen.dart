@@ -37,6 +37,7 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
 
   /// 화면 폭에 반경 10km가 거의 다 들어오는 줌
   static const _wideZoom = 10.2;
+  static const _wideRadiusM = 10000;
 
   NaverMapController? _mapController;
   CarWash? _selectedCarWash;
@@ -69,11 +70,19 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
   /// 위치·지역 창이 이미 떠 있는지
   bool _sheetOpen = false;
 
-  /// 휴대폰 설정으로 보냈는지. 돌아오면 위치를 다시 확인한다.
-  bool _sentToSettings = false;
+  /// 휴대폰 설정으로 보낸 이유. 돌아오면 위치를 다시 확인한다.
+  LocationProblem? _sentToSettingsFor;
 
   /// 설정에서 돌아와 확인하는 중. 아직 꺼져 있어도 같은 창을 또 띄우지 않는다.
   bool _recheckingQuietly = false;
+
+  /// 지도가 처음 그려지기 전의 검은 화면을 가리는 밝은 바탕. 지도를 끝내 못
+  /// 불러와도 [_coverTimer]가 걷는다.
+  bool _mapCovered = true;
+  Timer? _coverTimer;
+
+  /// 지금 떠 있는 검색 실패 띠. 닫히면 지도에 '다시 시도' 표시를 남긴다.
+  Object? _failureStrip;
 
   Timer? _debounceTimer;
   late final AppLifecycleListener _lifecycle;
@@ -82,14 +91,43 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: _onReturnFromSettings);
+    _uncoverMapAfter(const Duration(seconds: 3));
+    // 다른 탭에 있는 동안 위치 찾기가 실패했으면 돌아와서 알린다.
+    final location = ref.read(locationNotifierProvider);
+    if (!location.isLoading &&
+        location.hasError &&
+        LocationFailure.of(location.error) == LocationProblem.unavailable &&
+        _isNewLocationError(location.error)) {
+      _showGpsCard = true;
+    }
   }
 
   @override
   void dispose() {
     _lifecycle.dispose();
     _debounceTimer?.cancel();
+    _coverTimer?.cancel();
     _mapController?.dispose();
     super.dispose();
+  }
+
+  void _uncoverMapAfter(Duration delay) {
+    if (!_mapCovered) return;
+    _coverTimer?.cancel();
+    _coverTimer = Timer(delay, _uncoverMap);
+  }
+
+  void _uncoverMap() {
+    _coverTimer?.cancel();
+    if (mounted && _mapCovered) setState(() => _mapCovered = false);
+  }
+
+  /// 아직 알리지 않은 위치 오류인지. 확인한 오류는 알린 것으로 적어 둔다.
+  bool _isNewLocationError(Object? error) {
+    final notifier = ref.read(locationNotifierProvider.notifier);
+    if (identical(notifier.shownError, error)) return false;
+    notifier.shownError = error;
+    return true;
   }
 
   // ── 줌 레벨 → 검색 반경(km) ────────────────────────────────────────────────
@@ -140,7 +178,20 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     final position = ref.read(locationNotifierProvider).valueOrNull;
     final controller = _mapController;
     if (position == null || controller == null) return;
-    if (_userMovedMap || _widened) return;
+    if (_userMovedMap) return;
+    if (_widened) {
+      // 넓혀서 찾은 범위 안이면 그대로 둔다. 오래된 위치로 시작해 지금 위치가
+      // 그 밖이면 엉뚱한 곳을 보고 있는 것이므로 다시 맞춘다.
+      final searched = ref.read(mapSearchParamsProvider);
+      if (searched == null ||
+          Geolocator.distanceBetween(searched.lat, searched.lng,
+                  position.latitude, position.longitude) <
+              _wideRadiusM) {
+        return;
+      }
+      _widened = false;
+      _zeroCardClosed = false;
+    }
 
     // 처음에는 마지막으로 알려진 위치가 오고 정확한 위치가 뒤따른다.
     // 거의 같은 자리면 다시 움직이지 않는다.
@@ -175,11 +226,17 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _onReturnFromSettings() async {
-    if (!_sentToSettings) return;
-    _sentToSettings = false;
-    _recheckingQuietly = true;
+    final reason = _sentToSettingsFor;
+    if (reason == null) return;
+    _sentToSettingsFor = null;
+    // 휴대폰 위치를 켜고 왔으면 하던 대로 권한까지 묻는다. 켜지 않았거나 앱 권한
+    // 설정에서 돌아왔으면 다시 묻지 않는다.
+    final ask = reason == LocationProblem.serviceOff &&
+        await Geolocator.isLocationServiceEnabled().catchError((_) => false);
+    if (!mounted) return;
+    _recheckingQuietly = !ask;
     try {
-      await _goToMyLocation(ask: false);
+      await _goToMyLocation(ask: ask);
     } finally {
       _recheckingQuietly = false;
     }
@@ -233,7 +290,7 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     if (_recheckingQuietly) return;
 
     void openSettings(Future<bool> Function() open) {
-      _sentToSettings = true;
+      _sentToSettingsFor = problem;
       open().ignore();
     }
 
@@ -312,6 +369,11 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  void _retrySearch() {
+    _retrying = true;
+    ref.invalidate(mapNearbyCarWashesProvider);
+  }
+
   void _showNearestList() {
     Analytics.instance.locationGuide(from: 'zero', choice: 'nearest_list');
     ref.read(listFilterStateProvider.notifier).state = const ListFilterState();
@@ -364,7 +426,8 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
         !nearby.hasError &&
         (nearby.valueOrNull?.isEmpty ?? false);
     // 내 위치를 막 알게 돼 지도가 옮겨 가는 중이면 앞 자리의 결과다.
-    final moving = here != null && !atMyLocation && !_userMovedMap;
+    final moving =
+        here != null && !atMyLocation && !_userMovedMap && !_widened;
     if (!isZero || moving || _zeroCardClosed) return null;
 
     final range =
@@ -415,6 +478,7 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     ref.listen(locationNotifierProvider, (prev, next) {
       if (next.isLoading) return;
       if (next.hasError) {
+        _isNewLocationError(next.error);
         _showLocationProblem(LocationFailure.of(next.error));
         _searchHereIfIdle();
       } else if (next.value != null) {
@@ -437,20 +501,23 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
       if (!next.hasError) _messenger.currentState?.clearSnackBars();
       if (notify) {
         _messenger.currentState?.clearSnackBars();
-        _messenger.currentState?.showSnackBar(
+        final strip = _messenger.currentState?.showSnackBar(
           SnackBar(
             // 버튼이 있으면 기본값이 '닫을 때까지 유지'다.
             persist: false,
             content: const Text('주변 세차장을 불러오지 못했어요'),
             action: SnackBarAction(
               label: '재시도',
-              onPressed: () {
-                _retrying = true;
-                ref.invalidate(mapNearbyCarWashesProvider);
-              },
+              onPressed: _retrySearch,
             ),
           ),
         );
+        setState(() => _failureStrip = strip);
+        strip?.closed.whenComplete(() {
+          if (mounted && identical(_failureStrip, strip)) {
+            setState(() => _failureStrip = null);
+          }
+        });
       }
     });
 
@@ -503,7 +570,10 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
               locationButtonEnable: false,
               consumeSymbolTapEvents: false,
             ),
+            onMapLoaded: _uncoverMap,
             onMapReady: (controller) {
+              // 오프라인이면 onMapLoaded가 오지 않을 수 있어 조금 뒤에 걷는다.
+              _uncoverMapAfter(const Duration(milliseconds: 600));
               _mapController = controller;
               _drawn = const {};
               _moveToCurrentPosition();
@@ -527,6 +597,16 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
               }
             },
           ),
+
+          if (_mapCovered)
+            const Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(
+                  key: ValueKey('map_cover'),
+                  color: Color(0xFFE9EDF0),
+                ),
+              ),
+            ),
 
           // ── 상단 검색바 + 로그인 아이콘 ───────────────────────────────────
           SafeArea(
@@ -625,15 +705,12 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
                                             radiusKm: params.radiusKm.toInt(),
                                             atMyLocation: atMyLocation,
                                           ),
-                                    loading: () => const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: AppTheme.primary,
-                                      ),
-                                    ),
-                                    error: (_, __) => const SizedBox.shrink(),
+                                    loading: () => const _Searching(),
+                                    error: (_, __) => nearbyAsync.isLoading
+                                        ? const _Searching()
+                                        : _failureStrip != null
+                                            ? const SizedBox.shrink()
+                                            : _RetryBadge(onTap: _retrySearch),
                                   ),
                       ),
                     ),
@@ -722,6 +799,76 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
         statusBarBrightness: Brightness.light,
       ),
       child: ScaffoldMessenger(key: _messenger, child: scaffold),
+    );
+  }
+}
+
+// ── 주변 세차장을 찾는 중 ──────────────────────────────────────────────────────
+class _Searching extends StatelessWidget {
+  const _Searching();
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: AppTheme.primary,
+        ),
+      );
+}
+
+// ── 실패 띠가 닫힌 뒤에도 남는 다시 시도 표시 ──────────────────────────────────
+class _RetryBadge extends StatelessWidget {
+  const _RetryBadge({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Card(
+        elevation: 6,
+        clipBehavior: Clip.antiAlias,
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.refresh, size: 18, color: AppTheme.primary),
+                    SizedBox(width: 8),
+                    Flexible(
+                      child: Text.rich(
+                        TextSpan(
+                          text: '불러오지 못했어요  ',
+                          style: TextStyle(color: AppTheme.textSecondary),
+                          children: [
+                            TextSpan(
+                              text: '다시 시도',
+                              style: TextStyle(
+                                color: AppTheme.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                        style: TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -10,6 +10,7 @@ typedef HomeMapBuilder = Widget Function({
   required void Function(NCameraUpdateReason reason, bool animated)
       onCameraChange,
   required VoidCallback onCameraIdle,
+  required VoidCallback onMapLoaded,
   required VoidCallback onMapTapped,
 });
 
@@ -19,6 +20,7 @@ final homeMapBuilderProvider = Provider<HomeMapBuilder>(
     required onMapReady,
     required onCameraChange,
     required onCameraIdle,
+    required onMapLoaded,
     required onMapTapped,
   }) =>
       NaverMap(
@@ -26,6 +28,7 @@ final homeMapBuilderProvider = Provider<HomeMapBuilder>(
         onMapReady: onMapReady,
         onCameraChange: onCameraChange,
         onCameraIdle: onCameraIdle,
+        onMapLoaded: onMapLoaded,
         onMapTapped: (_, __) => onMapTapped(),
       ),
 );

@@ -63,6 +63,21 @@ void phone(WidgetTester tester, [Size size = const Size(360, 740)]) {
   addTearDown(tester.view.reset);
 }
 
+/// 휴대폰 설정 화면에 다녀온 상황.
+Future<void> visitSettings(WidgetTester tester) async {
+  for (final state in [
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+    AppLifecycleState.hidden,
+    AppLifecycleState.inactive,
+    AppLifecycleState.resumed,
+  ]) {
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
+  await settle(tester);
+}
+
 void main() {
   const home = AppRoutes.home;
 
@@ -83,23 +98,9 @@ void main() {
     final map = FakeMap();
     await pumpApp(tester, location: home, base: home, map: map);
     map.ready();
-    Future<void> visitSettings() async {
-      for (final state in [
-        AppLifecycleState.inactive,
-        AppLifecycleState.hidden,
-        AppLifecycleState.paused,
-        AppLifecycleState.hidden,
-        AppLifecycleState.inactive,
-        AppLifecycleState.resumed,
-      ]) {
-        tester.binding.handleAppLifecycleStateChanged(state);
-      }
-      await settle(tester);
-    }
-
     await tester.tap(find.text('휴대폰 위치 켜기'));
     await settle(tester);
-    await visitSettings();
+    await visitSettings(tester);
     expect(find.text('휴대폰 위치가 꺼져 있어요'), findsNothing);
     expect(map.controller.cameraUpdates, 0);
 
@@ -109,8 +110,121 @@ void main() {
     await tester.tap(find.text('휴대폰 위치 켜기'));
     await settle(tester);
     gps.serviceOn = true;
-    await visitSettings();
+    await visitSettings(tester);
     expect(map.controller.cameraUpdates, 1);
+  });
+
+  group('처음 쓰는 사람이 휴대폰 위치 설정에 다녀오면', () {
+    Future<(_Gps, FakeMap)> openLocationSettings(WidgetTester tester) async {
+      await tester.runAsync(FakeBackend.start);
+      final gps = _Gps()
+        ..permission = 0
+        ..serviceOn = false;
+      final map = FakeMap();
+      await pumpApp(tester, location: home, base: home, map: map);
+      map.ready();
+      await tester.tap(find.text('내 위치로 찾기'));
+      await settle(tester);
+      await tester.tap(find.text('휴대폰 위치 켜기'));
+      await settle(tester);
+      expect(gps.calls, contains('openLocationSettings'));
+      expect(gps.calls, isNot(contains('requestPermission')));
+      return (gps, map);
+    }
+
+    testWidgets('켰을 때 권한을 묻고, 허용하면 내 위치로 간다', (tester) async {
+      final (gps, map) = await openLocationSettings(tester);
+      gps
+        ..serviceOn = true
+        ..afterRequest = 2;
+      await visitSettings(tester);
+      expect(gps.calls, contains('requestPermission'));
+      expect(map.controller.cameraUpdates, 1);
+    });
+
+    testWidgets('켜고 권한을 거부하면 이유를 알린다', (tester) async {
+      final (gps, _) = await openLocationSettings(tester);
+      gps.serviceOn = true;
+      await visitSettings(tester);
+      expect(find.text('위치 없이도 찾을 수 있어요'), findsOneWidget);
+    });
+
+    testWidgets('켜지 않았으면 권한도 묻지 않고 창도 다시 띄우지 않는다', (tester) async {
+      final (gps, _) = await openLocationSettings(tester);
+      await visitSettings(tester);
+      expect(gps.calls, isNot(contains('requestPermission')));
+      expect(find.byType(BottomSheet), findsNothing);
+    });
+  });
+
+  testWidgets('앱 권한 설정에서 허용하지 않고 돌아오면 다시 묻지 않는다', (tester) async {
+    await tester.runAsync(FakeBackend.start);
+    final gps = _Gps()..permission = 1;
+    await pumpApp(tester, location: home, base: home);
+    await tester.tap(find.text('내 위치로 찾기'));
+    await settle(tester);
+    await tester.tap(find.text('설정에서 위치 켜기'));
+    await settle(tester);
+    gps.permission = 0; // '매번 확인'으로 바꾼 경우
+    await visitSettings(tester);
+    expect(gps.calls, isNot(contains('requestPermission')));
+    expect(find.byType(BottomSheet), findsNothing);
+  });
+
+  testWidgets('다른 탭에 있는 동안 위치를 못 찾았으면 돌아왔을 때 한 번 알린다', (tester) async {
+    await tester.runAsync(FakeBackend.start);
+    final fix = Completer<Object?>();
+    _Gps().current = () => fix.future;
+    final c = await pumpApp(tester, location: home, base: home);
+    Future<void> go(String path) async {
+      c.read(appRouterProvider).go(path);
+      await settle(tester);
+    }
+
+    await go('/favorite');
+    fix.completeError(TimeoutException('slow gps'));
+    await settle(tester);
+    await go(home);
+    expect(find.text('현재 위치를 찾지 못했어요'), findsOneWidget);
+    await tester.tap(find.byTooltip('안내 닫기'));
+    await go('/favorite');
+    await go(home);
+    expect(find.text('현재 위치를 찾지 못했어요'), findsNothing);
+  });
+
+  group('지도를 가리는 밝은 바탕', () {
+    final cover = find.byKey(const ValueKey('map_cover'));
+    Future<FakeMap> open(WidgetTester tester) async {
+      await tester.runAsync(FakeBackend.start);
+      _Gps();
+      final map = FakeMap();
+      await pumpApp(tester, location: home, base: home, map: map);
+      expect(cover, findsOneWidget);
+      return map;
+    }
+
+    testWidgets('지도 그림이 나오면 바로 걷힌다', (tester) async {
+      final map = await open(tester);
+      map.ready();
+      await tester.pump();
+      expect(cover, findsOneWidget);
+      map.loaded();
+      await tester.pump();
+      expect(cover, findsNothing);
+    });
+
+    testWidgets('오프라인이라 그림이 다 오지 않아도 준비되면 걷힌다', (tester) async {
+      final map = await open(tester);
+      map.ready();
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(cover, findsNothing);
+    });
+
+    testWidgets('지도가 끝내 준비되지 않아도 걷힌다', (tester) async {
+      await open(tester);
+      await tester.pump(const Duration(seconds: 3));
+      expect(cover, findsNothing);
+    });
   });
 
   testWidgets('GPS가 늦어 시간이 넘으면 창으로 막지 않고 카드로 알린다', (tester) async {
@@ -339,6 +453,34 @@ void main() {
       await settle(tester);
       expect(map.controller.cameraUpdates, before);
     });
+
+    for (final (name, lat, moves) in [
+      ('넓힌 범위 밖이면 그곳으로 다시 맞춘다', 37.5, 1),
+      ('넓힌 범위 안이면 지도도 안내도 그대로 둔다', 35.15, 0),
+    ]) {
+      testWidgets('오래된 위치에서 넓힌 뒤 온 정확한 위치가 $name', (tester) async {
+        final backend = (await tester.runAsync(FakeBackend.start))!;
+        serve(backend, from: 99);
+        final fix = Completer<Object?>();
+        _Gps()
+          ..lastKnown = _pos(35.1, 129.0)
+          ..current = () => fix.future;
+        final map = FakeMap();
+        await pumpApp(tester, location: home, base: home, map: map);
+        map.ready();
+        await settle(tester);
+        await tester.tap(find.text('10km까지 넓히기'));
+        await settle(tester);
+        final before = map.controller.cameraUpdates;
+        fix.complete(_pos(lat, 129.0));
+        await settle(tester);
+        expect(map.controller.cameraUpdates, before + moves);
+        expect(
+          find.text(moves == 1 ? '3km 안에 세차장이 없어요' : '지도 중심 10km 안에 세차장이 없어요'),
+          findsOneWidget,
+        );
+      });
+    }
   });
 
   for (final (size, scale) in [
@@ -465,13 +607,20 @@ void main() {
 
   group('검색 실패 안내 띠', () {
     Future<(FakeBackend, FakeMap, ProviderContainer)> fail(
-      WidgetTester tester,
-    ) async {
+      WidgetTester tester, {
+      double textScale = 1,
+    }) async {
       final backend = (await tester.runAsync(FakeBackend.start))!;
       _Gps();
       backend.offline('/rpc/get_nearby_car_washes');
       final map = FakeMap();
-      final c = await pumpApp(tester, location: home, base: home, map: map);
+      final c = await pumpApp(
+        tester,
+        location: home,
+        base: home,
+        map: map,
+        textScale: textScale,
+      );
       map.ready();
       await settle(tester);
       expect(find.byType(SnackBar), findsOneWidget);
@@ -494,6 +643,47 @@ void main() {
       // 뒤에 줄 서 있던 것이 다시 나오지 않는다.
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('닫힌 뒤에는 다시 시도 표시가 남고, 찾으면 사라진다', (tester) async {
+      final (backend, _, _) = await fail(tester);
+      final retry = find.textContaining('다시 시도', findRichText: true);
+      expect(retry, findsNothing); // 띠와 겹쳐 보이지 않는다
+      Future<void> waitClosed() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        expect(find.byType(SnackBar), findsNothing);
+      }
+
+      await waitClosed();
+      expect(retry, findsOneWidget);
+
+      // 또 실패하면 다시 알린다.
+      await tester.tap(retry);
+      await settle(tester);
+      expect(find.byType(SnackBar), findsOneWidget);
+      await waitClosed();
+
+      backend.json('/rpc/get_nearby_car_washes', [carWashRow('a')]);
+      await tester.tap(retry);
+      await settle(tester);
+      expect(retry, findsNothing);
+      expect(find.text('반경 3km · 1곳'), findsOneWidget);
+    });
+
+    testWidgets('다시 시도 표시는 작은 화면·글자 200%에서도 누를 수 있다', (tester) async {
+      final handle = tester.ensureSemantics();
+      phone(tester, const Size(320, 568));
+      await fail(tester, textScale: 2);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(find.textContaining('다시 시도', findRichText: true), findsOneWidget);
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      expect(tester.takeException(), isNull);
+      handle.dispose();
     });
 
     testWidgets('세차장을 찾으면 닫힌다', (tester) async {

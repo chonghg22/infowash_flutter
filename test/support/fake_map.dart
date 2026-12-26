@@ -9,21 +9,27 @@ class FakeMap {
   void Function(NaverMapController)? _onMapReady;
   void Function(NCameraUpdateReason, bool)? _onCameraChange;
   VoidCallback? _onCameraIdle;
+  VoidCallback? _onMapLoaded;
 
   Widget build({
     required NaverMapViewOptions options,
     required void Function(NaverMapController) onMapReady,
     required void Function(NCameraUpdateReason, bool) onCameraChange,
     required VoidCallback onCameraIdle,
+    required VoidCallback onMapLoaded,
     required VoidCallback onMapTapped,
   }) {
     _onMapReady = onMapReady;
     _onCameraChange = onCameraChange;
     _onCameraIdle = onCameraIdle;
+    _onMapLoaded = onMapLoaded;
     return const SizedBox.expand();
   }
 
   void ready() => _onMapReady!(controller);
+
+  /// 지도 그림까지 다 불러온 상황(오프라인이면 오지 않는다).
+  void loaded() => _onMapLoaded!();
 
   /// 사용자가 손으로 지도를 옮긴 상황.
   void drag(double lat, double lng, {double zoom = 14}) {
