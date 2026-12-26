@@ -5,12 +5,24 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/error_message.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../providers/detail_provider.dart';
 import '../../../data/repositories/review_repository.dart';
 import '../../widgets/rating_bar.dart';
+
+/// 사진 확장자에 맞는 MIME 형식. 모르는 확장자는 JPEG로 본다.
+@visibleForTesting
+String imageContentType(String extension) => switch (extension) {
+      'png' => 'image/png',
+      'webp' => 'image/webp',
+      'gif' => 'image/gif',
+      'heic' => 'image/heic',
+      'heif' => 'image/heif',
+      _ => 'image/jpeg',
+    };
 
 class ReviewScreen extends ConsumerStatefulWidget {
   const ReviewScreen({super.key, required this.carWashId});
@@ -37,22 +49,23 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
   // ── 이미지 선택 ────────────────────────────────────────────────────────────
   Future<void> _pickImages() async {
-    // Android 13+ : READ_MEDIA_IMAGES / 이하 : READ_EXTERNAL_STORAGE
-    final status = await Permission.photos.request();
-
-    if (!status.isGranted) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('사진 접근 권한이 필요합니다.')),
-        );
-      }
-      return;
-    }
-
-    final picker = ImagePicker();
     if (_selectedImages.length >= 2) return;
 
-    final picked = await picker.pickMultiImage(limit: 2);
+    // 시스템 사진 선택기는 고른 사진만 앱에 넘기므로 사진 권한이 필요 없다.
+    final List<XFile> picked;
+    try {
+      picked = await ImagePicker().pickMultiImage(
+        limit: 2,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 85,
+      );
+    } catch (e) {
+      // 연달아 눌러 선택기가 이미 떠 있는 경우 등
+      debugPrint('사진 선택 실패: $e');
+      return;
+    }
+    if (!mounted) return;
     if (picked.isNotEmpty) {
       final combined = [..._selectedImages, ...picked];
       if (combined.length > 2) {
@@ -72,12 +85,20 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     }
   }
 
+  /// 이미 올린 사진(경로 → 주소). 등록에 실패해 다시 눌러도 또 올리지 않는다.
+  final Map<String, String> _uploaded = {};
+
   // ── Supabase Storage 업로드 ────────────────────────────────────────────────
   Future<List<String>> _uploadImages() async {
     final client = ref.read(supabaseClientProvider);
     final urls = <String>[];
 
     for (final image in _selectedImages) {
+      final done = _uploaded[image.path];
+      if (done != null) {
+        urls.add(done);
+        continue;
+      }
       final bytes = await image.readAsBytes();
       final ext = image.name.split('.').last.toLowerCase();
       final fileName = '${DateTime.now().microsecondsSinceEpoch}.$ext';
@@ -86,10 +107,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       await client.storage
           .from('review-images')
           .uploadBinary(path, bytes,
-              fileOptions: FileOptions(contentType: 'image/jpeg'));
+              fileOptions: FileOptions(contentType: imageContentType(ext)));
 
       final url =
           client.storage.from('review-images').getPublicUrl(path);
+      _uploaded[image.path] = url;
       urls.add(url);
     }
     return urls;
@@ -97,6 +119,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
   // ── 제출 ──────────────────────────────────────────────────────────────────
   Future<void> _submit() async {
+    if (_isSubmitting) return;
     if (_scoreClean == 0 || _scoreFacility == 0 || _scorePrice == 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('모든 항목의 별점을 선택해주세요.')),
@@ -111,7 +134,12 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     }
 
     final user = ref.read(currentUserProvider);
-    if (user == null) return;
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('로그인이 만료됐어요. 다시 로그인해 주세요.')),
+      );
+      return;
+    }
 
     setState(() => _isSubmitting = true);
     try {
@@ -130,6 +158,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         imageUrls: imageUrls,
       );
       if (mounted) {
+        // 아래에 있는 상세 화면이 방금 쓴 리뷰를 다시 읽게 한다.
+        ref.invalidate(reviewListProvider(widget.carWashId));
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('리뷰가 등록되었습니다.')),
         );
@@ -138,7 +168,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('오류: $e')),
+          SnackBar(
+            content: Text('리뷰를 등록하지 못했어요. ${userErrorMessage(e)}'),
+          ),
         );
       }
     } finally {
@@ -163,13 +195,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
               score: _scoreClean,
               onChanged: (v) => setState(() => _scoreClean = v),
             ),
-            const SizedBox(height: 8),
             _ScoreRow(
               label: '시설',
               score: _scoreFacility,
               onChanged: (v) => setState(() => _scoreFacility = v),
             ),
-            const SizedBox(height: 8),
             _ScoreRow(
               label: '가격대비',
               score: _scorePrice,
@@ -193,9 +223,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             // ── 사진 첨부 ─────────────────────────────────────
             Text('사진 첨부', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 4),
-            Text(
+            const Text(
               '최대 2장',
-              style: const TextStyle(
+              style: TextStyle(
                   fontSize: 12, color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 12),
@@ -212,28 +242,31 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                       )),
                   // 추가 버튼 (최대 2장)
                   if (_selectedImages.length < 2)
-                    GestureDetector(
-                      onTap: _pickImages,
-                      child: Container(
-                        width: 80,
-                        height: 80,
-                        margin: const EdgeInsets.only(right: 8),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: AppTheme.divider),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.add_photo_alternate_outlined,
-                                color: AppTheme.textSecondary),
-                            SizedBox(height: 4),
-                            Text('사진 추가',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: AppTheme.textSecondary,
-                                )),
-                          ],
+                    Semantics(
+                      button: true,
+                      child: GestureDetector(
+                        onTap: _pickImages,
+                        child: Container(
+                          width: 80,
+                          height: 80,
+                          margin: const EdgeInsets.only(right: 8),
+                          decoration: BoxDecoration(
+                            border: Border.all(color: AppTheme.divider),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.add_photo_alternate_outlined,
+                                  color: AppTheme.textSecondary),
+                              SizedBox(height: 4),
+                              Text('사진 추가',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppTheme.textSecondary,
+                                  )),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -287,6 +320,7 @@ class _ScoreRow extends StatelessWidget {
         InteractiveRatingBar(
           initialRating: score.toDouble(),
           size: 28,
+          semanticLabel: label,
           onRatingChanged: (r) => onChanged(r.round()),
         ),
         const SizedBox(width: 8),
@@ -325,16 +359,20 @@ class _ImagePreview extends StatelessWidget {
         Positioned(
           top: 2,
           right: 10,
-          child: GestureDetector(
-            onTap: onRemove,
-            child: Container(
-              width: 20,
-              height: 20,
-              decoration: const BoxDecoration(
-                color: Colors.black54,
-                shape: BoxShape.circle,
+          child: Semantics(
+            label: '사진 삭제',
+            button: true,
+            child: GestureDetector(
+              onTap: onRemove,
+              child: Container(
+                width: 20,
+                height: 20,
+                decoration: const BoxDecoration(
+                  color: Colors.black54,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.close, size: 14, color: Colors.white),
               ),
-              child: const Icon(Icons.close, size: 14, color: Colors.white),
             ),
           ),
         ),

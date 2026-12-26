@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/error_message.dart';
 import '../../../data/repositories/car_wash_repository.dart';
 import '../../../providers/auth_provider.dart';
 
@@ -38,6 +39,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
   }
 
   Future<void> _submit() async {
+    if (_isSubmitting) return;
     if (_selectedType == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('신고 유형을 선택해주세요.')),
@@ -72,7 +74,9 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('오류: $e')),
+          SnackBar(
+            content: Text('접수하지 못했어요. ${userErrorMessage(e)}'),
+          ),
         );
       }
     } finally {
