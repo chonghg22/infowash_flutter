@@ -58,7 +58,7 @@ class Analytics {
         debugPrint('[Analytics] 디버그 빌드 → 전송 끔');
         return;
       }
-      final config = UmamiConfig(host: host, websiteId: websiteId);
+      const config = UmamiConfig(host: host, websiteId: websiteId);
       if (!config.isEnabled) return;
       final prefs = await SharedPreferences.getInstance();
       final existing = prefs.getString(installIdKey);
