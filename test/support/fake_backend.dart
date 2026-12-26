@@ -144,13 +144,19 @@ class _SessionStorage extends LocalStorage {
 
 /// url_launcher 채널을 가로채 열린 주소를 기록한다.
 class FakeLauncher {
-  FakeLauncher({this.canLaunch = true, this.launches = true}) {
+  FakeLauncher({
+    this.canLaunch = true,
+    this.launches = true,
+    this.schemes,
+  }) {
     const channel = MethodChannel('plugins.flutter.io/url_launcher');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
       final url = (call.arguments as Map)['url'] as String;
-      if (call.method == 'canLaunch') return canLaunch;
+      if (call.method == 'canLaunch') {
+        return schemes?.contains(Uri.parse(url).scheme) ?? canLaunch;
+      }
       launched.add(url);
       if (!launches) throw PlatformException(code: 'ACTIVITY_NOT_FOUND');
       return true;
@@ -159,6 +165,9 @@ class FakeLauncher {
   }
 
   final bool canLaunch;
+
+  /// 값이 있으면 이 앱(주소 종류)만 설치된 것으로 본다.
+  final Set<String>? schemes;
   final bool launches;
   final List<String> launched = [];
 }

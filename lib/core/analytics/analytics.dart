@@ -21,7 +21,7 @@ import 'umami_client.dart';
 /// | location_guide | from(first/denied/denied_forever/service_off/unavailable/zero), choice(my_location/region/widen/nearest_list) |
 /// | list_search | kind(text/city/district), result(zero/some/pending) |
 /// | detail_view | - |
-/// | directions_click | target(naver_app/store) |
+/// | directions_click | target(naver_app/kakao_app/kakao_web) |
 /// | call_click | - |
 ///
 /// 전송은 릴리스 빌드에서만 켠다. 디버그에서 확인하려면
@@ -125,7 +125,7 @@ class Analytics {
 
   void detailView() => _track('detail_view');
 
-  /// naver_app: 네이버지도 앱으로 열림 / store: 미설치라 스토어로 이동.
+  /// naver_app·kakao_app: 그 앱으로 열림 / kakao_web: 지도 앱이 없어 웹으로 열림.
   void directionsClick(String target) =>
       _track('directions_click', {'target': target});
 
