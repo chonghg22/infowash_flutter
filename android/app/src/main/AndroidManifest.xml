@@ -27,6 +27,11 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- 로그인 링크는 supabase_flutter가 따로 받는다. Flutter가 화면 주소로도 넘기면
+                 라우터가 처리하지 못해 예외가 나므로 끈다. -->
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

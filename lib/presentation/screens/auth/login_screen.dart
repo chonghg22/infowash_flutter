@@ -69,9 +69,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             widget.onLoginSuccess!();
             _close();
           } else if (_isBottomSheet) {
-            _close();
+            // 같은 이벤트로 라우터도 새로고침한다. 그보다 먼저 닫으면 새로고침이
+            // 닫기 전 화면 목록을 되살려 로그인 화면이 남는다.
+            WidgetsBinding.instance.endOfFrame.then((_) {
+              if (mounted) _close();
+            });
           }
-          // 전체화면 /login → app_router redirect가 /home으로 처리
+          // 아래에 화면이 없는 /login → app_router redirect가 /home으로 처리
         }
       });
     });

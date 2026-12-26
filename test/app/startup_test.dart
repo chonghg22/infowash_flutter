@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:infowash/main.dart' as app;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// 카카오 로그인을 취소하고 돌아온 링크로 앱이 새로 켜져도 화면이 떠야 한다.
 void main() {
@@ -26,7 +31,11 @@ void main() {
     mock('flutter_naver_map_sdk', (_) async => null);
 
     await tester.runAsync(() async {
-      app.main();
+      // 앱이 만드는 HTTP 클라이언트를 응답하지 않는 것으로 바꾼다.
+      http.runWithClient(
+        app.main,
+        () => MockClient((_) => Completer<http.Response>().future),
+      );
       // 앱이 뜨거나(성공) 5초가 지날 때까지(실패) 기다린다.
       for (var i = 0; i < 100; i++) {
         if (find.byType(app.InfoWashApp).evaluate().isNotEmpty) break;
@@ -35,6 +44,18 @@ void main() {
     });
     await tester.pump();
     expect(find.byType(app.InfoWashApp), findsOneWidget);
+
+    // 앱의 서버 요청에 시간 제한이 걸려 있는지: 응답 없는 서버에 물어본다.
+    Object? error;
+    unawaited(() async {
+      try {
+        await Supabase.instance.client.from('x').select();
+      } catch (e) {
+        error = e;
+      }
+    }());
+    await tester.pump(const Duration(seconds: 16));
+    expect(error, isA<TimeoutException>());
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 3));
   });
