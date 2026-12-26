@@ -27,6 +27,13 @@ OUTPUT_FILE = "car_wash_public.json"
 SELF_WASH_KEYWORDS = ["셀프세차", "셀프", "셀프세차장"]
 EXCLUDE_KEYWORDS = ["손세차", "자동세차", "기계세차"]
 
+# 쓰지 않는 칸은 저장하지 않는다 (pipeline/carwash/normalize.py 의 PII_KEYS 와 같게 유지)
+DROP_KEYS = {"RPRSV_NM"}
+
+
+def drop_unused(item: dict) -> dict:
+    return {k: v for k, v in item.items() if k not in DROP_KEYS}
+
 
 def is_self_wash(item: dict) -> bool:
     """셀프세차장 해당 여부 판별"""
@@ -111,7 +118,7 @@ def main():
                 skipped_not_self += 1
                 continue
 
-            valid.append(item)
+            valid.append(drop_unused(item))
 
         all_items.extend(valid)
         print(
