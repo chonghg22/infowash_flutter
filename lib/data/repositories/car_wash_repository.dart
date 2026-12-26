@@ -1,4 +1,3 @@
-import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/car_wash.dart';
@@ -39,7 +38,7 @@ class CarWashRepository {
   /// PostgREST 한 번 응답 상한(Supabase 기본 max rows = 1,000)
   static const pageSize = 1000;
 
-  /// [fetchPage]를 Range(from..to) 단위로 불러 빈 페이지가 나올 때까지 모은다.
+  /// [fetchPage]를 Range(from..to) 단위로 불러 마지막 페이지까지 모은다.
   ///
   /// 서버 max rows가 [pageSize]보다 작게 설정돼 있어도 놓치지 않도록
   /// 요청한 크기가 아니라 실제로 받은 행 수만큼 전진한다.
@@ -49,11 +48,15 @@ class CarWashRepository {
   }) async {
     final rows = <Map<String, dynamic>>[];
     var from = 0;
+    int? fullPage;
     while (true) {
       final page = await fetchPage(from, from + pageSize - 1);
       if (page.isEmpty) break;
       rows.addAll(page.cast<Map<String, dynamic>>());
       from += page.length;
+      // 첫 페이지보다 짧으면 마지막 페이지다. 빈 페이지를 확인하러 또 묻지 않는다.
+      fullPage ??= page.length;
+      if (page.length < fullPage) break;
     }
     return rows;
   }
@@ -78,23 +81,6 @@ class CarWashRepository {
       for (final row in rows)
         if (seen.add(row['id'] as String)) CarWash.fromJson(row),
     ];
-  }
-
-  /// 전체 세차장 조회 + 클라이언트 거리 계산 및 정렬
-  Future<List<CarWash>> getAllCarWashes({
-    required double lat,
-    required double lng,
-  }) async {
-    final list = await fetchAllActive();
-
-    final withDistance = list.map((cw) {
-      final distM = Geolocator.distanceBetween(lat, lng, cw.lat, cw.lng);
-      return cw.copyWith(distanceM: distM);
-    }).toList()
-      ..sort((a, b) => (a.distanceM ?? double.infinity)
-          .compareTo(b.distanceM ?? double.infinity));
-
-    return withDistance;
   }
 
   /// 전체 목록 (페이지네이션 + 검색)
@@ -124,17 +110,44 @@ class CarWashRepository {
         .toList();
   }
 
-  /// 단일 상세 조회
-  Future<CarWash?> fetchById(String id) async {
-    final data = await _client
-        .schema(_schema)
-        .from(_table)
-        .select()
-        .eq('id', id)
-        .maybeSingle();
+  /// 단일 상세 조회. 중복으로 병합된 곳이면 남은 곳의 정보를 준다
+  /// (리뷰·제보도 남은 곳으로 옮겨져 있다).
+  Future<CarWash?> fetchById(String id) async => (await fetchByIds([id]))[id];
 
-    if (data == null) return null;
-    return CarWash.fromJson(data);
+  /// 여러 곳을 한 번에 조회한다. 결과는 요청한 id → 정보이고, 없는 곳은 빠진다.
+  /// 영업하지 않는 곳도 status 그대로 돌려준다.
+  Future<Map<String, CarWash>> fetchByIds(List<String> ids) async {
+    final rows = await _rowsByIds(ids);
+    final mergedInto = <String, String>{
+      for (final r in rows.values)
+        if (r['status'] == 'MERGED' && r['merged_into'] is String)
+          r['id'] as String: r['merged_into'] as String,
+    };
+    final keeps = mergedInto.isEmpty
+        ? const <String, Map<String, dynamic>>{}
+        : await _rowsByIds(mergedInto.values.toSet().toList());
+    return {
+      for (final e in rows.entries)
+        e.key: CarWash.fromJson(keeps[mergedInto[e.key]] ?? e.value),
+    };
+  }
+
+  Future<Map<String, Map<String, dynamic>>> _rowsByIds(
+      List<String> ids) async {
+    // 주소(URL)가 너무 길어지지 않게 나눠 묻는다.
+    const chunk = 100;
+    final result = <String, Map<String, dynamic>>{};
+    for (var i = 0; i < ids.length; i += chunk) {
+      final data = await _client
+          .schema(_schema)
+          .from(_table)
+          .select()
+          .inFilter('id', ids.skip(i).take(chunk).toList());
+      for (final row in data) {
+        result[row['id'] as String] = row;
+      }
+    }
+    return result;
   }
 
   /// 세차장 리뷰 목록 조회

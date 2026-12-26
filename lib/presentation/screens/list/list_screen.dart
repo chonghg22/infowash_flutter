@@ -23,7 +23,10 @@ class ListScreen extends ConsumerStatefulWidget {
 }
 
 class _ListScreenState extends ConsumerState<ListScreen> {
-  final _searchController = TextEditingController();
+  // 검색어는 탭을 옮겨도 유지되므로 검색창도 같은 값으로 시작한다.
+  late final _searchController = TextEditingController(
+    text: ref.read(listFilterStateProvider).searchQuery,
+  );
   Timer? _searchLogTimer;
 
   @override
@@ -68,6 +71,17 @@ class _ListScreenState extends ConsumerState<ListScreen> {
     if (district != null) _logSearch('district');
   }
 
+  Future<void> _refresh() async {
+    try {
+      ref.invalidate(allCarWashListProvider);
+      await ref.read(allCarWashListProvider.future);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('새로고침하지 못했어요. 이전 목록을 보여 드려요.')),
+      );
+    }
+  }
 
   void _resetAll() {
     _searchController.clear();
@@ -82,6 +96,8 @@ class _ListScreenState extends ConsumerState<ListScreen> {
     final districts = filter.selectedCity != null
         ? ref.watch(districtListProvider(filter.selectedCity!))
         : <String>[];
+    // 기본 글자 크기에서 44. 글자를 키우면 칩이 잘리지 않게 함께 커진다.
+    final chipRowHeight = 24 + MediaQuery.textScalerOf(context).scale(20);
 
     return Scaffold(
       appBar: AppBar(title: const Text('세차장 목록')),
@@ -100,6 +116,7 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                 suffixIcon: filter.searchQuery.isNotEmpty
                     ? IconButton(
                         icon: const Icon(Icons.clear),
+                        tooltip: '검색어 지우기',
                         onPressed: () {
                           _searchController.clear();
                           ref
@@ -123,11 +140,10 @@ class _ListScreenState extends ConsumerState<ListScreen> {
 
           // ── 1단계: 시/도 선택 칩 ────────────────────────────────
           SizedBox(
-            height: 44,
+            height: chipRowHeight,
             child: ListView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 16, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
               children: [
                 // 전체 칩
                 Padding(
@@ -159,11 +175,10 @@ class _ListScreenState extends ConsumerState<ListScreen> {
             child: filter.selectedCity == null || districts.isEmpty
                 ? const SizedBox.shrink()
                 : SizedBox(
-                    height: 44,
+                    height: chipRowHeight,
                     child: ListView(
                       scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
                       children: [
                         // 시 전체 칩
                         Padding(
@@ -197,9 +212,10 @@ class _ListScreenState extends ConsumerState<ListScreen> {
           // ── 결과 수 + 현재 선택 지역 표시 ───────────────────────
           filteredAsync.when(
             data: (list) => Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              padding: const EdgeInsets.only(left: 16, right: 8),
               child: Row(
                 children: [
+                  const SizedBox(height: 36),
                   Expanded(
                     child: Text(
                       _buildCountLabel(filter, list.length),
@@ -212,14 +228,22 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                   ),
                   if (filter.selectedCity != null ||
                       filter.searchQuery.isNotEmpty)
-                    GestureDetector(
-                      onTap: _resetAll,
-                      child: const Text(
-                        '초기화',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.primary,
-                          fontWeight: FontWeight.w600,
+                    Semantics(
+                      button: true,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _resetAll,
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 10),
+                          child: Text(
+                            '초기화',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -233,6 +257,8 @@ class _ListScreenState extends ConsumerState<ListScreen> {
           // ── 목록 본문 ─────────────────────────────────────────────
           Expanded(
             child: filteredAsync.when(
+              // 오류 화면에서 다시 시도하면 로딩을 보여 준다.
+              skipLoadingOnRefresh: false,
               loading: () =>
                   const Center(child: CircularProgressIndicator()),
               error: (e, _) => Center(
@@ -286,8 +312,7 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                 }
 
                 return RefreshIndicator(
-                  onRefresh: () async =>
-                      ref.invalidate(allCarWashListProvider),
+                  onRefresh: _refresh,
                   child: ListView.separated(
                     padding:
                         const EdgeInsets.fromLTRB(16, 4, 16, 16),
@@ -296,10 +321,15 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                         const SizedBox(height: 12),
                     itemBuilder: (context, index) {
                       final carWash = list[index];
-                      return GestureDetector(
-                        onTap: () => context
-                            .push(AppRoutes.detailPath(carWash.id)),
-                        child: CarWashCard(carWash: carWash),
+                      return MergeSemantics(
+                        child: Semantics(
+                          button: true,
+                          child: GestureDetector(
+                            onTap: () => context
+                                .push(AppRoutes.detailPath(carWash.id)),
+                            child: CarWashCard(carWash: carWash),
+                          ),
+                        ),
                       );
                     },
                   ),
@@ -346,27 +376,34 @@ class _CityChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding:
-            const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected ? AppTheme.primary : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color:
-                selected ? AppTheme.primary : AppTheme.divider,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          // 보이는 크기는 그대로 두고 줄 높이 전체를 누를 수 있게 한다.
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          padding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+          decoration: BoxDecoration(
+            color: selected ? AppTheme.primary : Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color:
+                  selected ? AppTheme.primary : AppTheme.divider,
+            ),
           ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            color: selected ? Colors.white : AppTheme.textSecondary,
-            fontWeight:
-                selected ? FontWeight.w600 : FontWeight.normal,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              color: selected ? Colors.white : AppTheme.textSecondary,
+              fontWeight:
+                  selected ? FontWeight.w600 : FontWeight.normal,
+            ),
           ),
         ),
       ),
@@ -388,29 +425,36 @@ class _DistrictChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding:
-            const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected
-              ? AppTheme.primary.withValues(alpha: 0.08)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: selected ? AppTheme.primary : AppTheme.divider,
-            width: selected ? 1.5 : 1.0,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          // 보이는 크기는 그대로 두고 줄 높이 전체를 누를 수 있게 한다.
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          padding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(
+            color: selected
+                ? AppTheme.primary.withValues(alpha: 0.08)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: selected ? AppTheme.primary : AppTheme.divider,
+              width: selected ? 1.5 : 1.0,
+            ),
           ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            color: selected ? AppTheme.primary : AppTheme.textSecondary,
-            fontWeight:
-                selected ? FontWeight.w600 : FontWeight.normal,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              color: selected ? AppTheme.primary : AppTheme.textSecondary,
+              fontWeight:
+                  selected ? FontWeight.w600 : FontWeight.normal,
+            ),
           ),
         ),
       ),
