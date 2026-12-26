@@ -8,6 +8,7 @@ import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/block_provider.dart';
+import '../../../providers/favorite_provider.dart';
 
 /// 계정 삭제(회원 탈퇴) 화면.
 /// 삭제되는 데이터를 안내하고, 확인 체크 + 최종 확인 다이얼로그를 거쳐 삭제한다.
@@ -59,13 +60,21 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
     // 삭제 성공 시 로그아웃 → 라우터가 이 화면을 홈으로 바꾸므로 미리 잡아둔다.
     final messenger = ScaffoldMessenger.of(context);
     final router = GoRouter.of(context);
+    final blocks = ref.read(blockListProvider.notifier);
+    final favorites = ref.read(favoriteProvider.notifier);
 
     setState(() => _deleting = true);
     final error =
         await ref.read(authNotifierProvider.notifier).deleteAccount();
 
     if (error == null) {
-      await ref.read(blockListProvider.notifier).clear();
+      // 이 기기에만 있는 데이터도 안내한 대로 지운다. 실패해도 계정은 이미 지워졌다.
+      try {
+        await blocks.clear();
+        await favorites.clearAll();
+      } catch (e) {
+        debugPrint('기기 데이터 정리 실패: $e');
+      }
       router.go(AppRoutes.home);
       messenger.showSnackBar(
         const SnackBar(content: Text('계정이 삭제되었습니다.')),
