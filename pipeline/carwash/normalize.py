@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from statistics import median
 
 # 원본(API 키 형식)에서 절대 저장하지 않는 컬럼.
 PII_KEYS = frozenset({"RPRSV_NM"})
@@ -39,6 +41,7 @@ def clean_text(value) -> str | None:
 GAS_STATION_NAME = re.compile(r"주유소|충전소|오일뱅크|S-OIL|에쓰오일|GS칼텍스|SK에너지")
 REASON_GAS_STATION = "주유소 부속(셀프세차장 아님)"
 REASON_NOT_SELF = "셀프 아님"
+REASON_NO_COORD = "좌표 없음/오류"
 
 
 def is_gas_station(item: dict) -> bool:
@@ -61,6 +64,10 @@ def is_self_wash(item: dict, *, exclude_gas_station: bool = True) -> bool:
     return any(kw in cws_type + name + biz_type for kw in SELF_WASH_KEYWORDS)
 
 
+def in_korea(lat: float, lng: float) -> bool:
+    return LAT_RANGE[0] <= lat <= LAT_RANGE[1] and LNG_RANGE[0] <= lng <= LNG_RANGE[1]
+
+
 def parse_coord(item: dict) -> tuple[float, float] | None:
     try:
         lat = float((item.get("WGS84_LAT") or "").strip())
@@ -69,7 +76,7 @@ def parse_coord(item: dict) -> tuple[float, float] | None:
         return None
     if not (math.isfinite(lat) and math.isfinite(lng)):
         return None
-    if not (LAT_RANGE[0] <= lat <= LAT_RANGE[1] and LNG_RANGE[0] <= lng <= LNG_RANGE[1]):
+    if not in_korea(lat, lng):
         return None
     return round(lat, 7), round(lng, 7)
 
@@ -123,17 +130,51 @@ class Normalized:
     duplicate_ids: int = 0
     no_id: int = 0  # 관리번호 없는 셀프세차장(기준 키가 없어 반영하지 않음)
     source_total: int = 0
+    org_counts: Counter = field(default_factory=Counter)  # 지자체 코드 → 원본 전체 건수(셀프 아닌 곳 포함)
+    # 좌표 없는 원본. 위치를 몰라 넣거나 갱신하지는 않고, 사라진 행이 새 번호로 남아 있는지 볼 때만 쓴다
+    no_coord_records: list[dict] = field(default_factory=list)
+    region_centers: dict = field(default_factory=dict)  # (시도, 시군구) → 원본 좌표 중앙값
+
+
+# 한 좌표에 도로명 주소가 이만큼 다르게 몰려 있으면 지자체가 넣은 임시 좌표(시청 위치·소수점 버림 등)로 본다.
+SHARED_COORD_MIN_ROADS = 3
+
+
+def org_code(external_id: str | None) -> str | None:
+    """관리번호(연도 4 + 지자체 코드 7 + 일련번호)에서 지자체 코드."""
+    return external_id[4:11] if external_id and len(external_id) == 18 and external_id.isdigit() else None
+
+
+MIN_CENTER_POINTS = 5  # 이보다 적으면 중앙값을 믿지 않는다
+
+
+def _region_centers(items: list[dict], shared: set) -> dict:
+    points = defaultdict(list)
+    for it in items:
+        coord = parse_coord(it)
+        if coord and coord not in shared:
+            points[(clean_text(it.get("CTPV_NM")), clean_text(it.get("SGG_NM")))].append(coord)
+    return {k: (median(p[0] for p in v), median(p[1] for p in v))
+            for k, v in points.items() if len(v) >= MIN_CENTER_POINTS}
+
+
+def _shared_coords(items: list[dict]) -> set[tuple[float, float]]:
+    roads = defaultdict(set)
+    for it in items:
+        coord, road = parse_coord(it), road_key(it.get("LCTN_ROAD_NM_ADDR"))
+        if coord and road:
+            roads[coord].add(road)
+    return {c for c, r in roads.items() if len(r) >= SHARED_COORD_MIN_ROADS}
 
 
 def normalize_item(item: dict, *, exclude_gas_station: bool = True) -> tuple[dict | None, str | None]:
     """원본 1건 → (레코드, 제외 사유).
-    포함: (레코드, None). 셀프 필터 제외: (레코드, 사유) — 기존 행 매칭용. 상호·좌표 없음: (None, 사유)."""
+    포함: (레코드, None). 셀프 필터 제외·좌표 없음: (레코드, 사유) — 기존 행 매칭용. 상호 없음: (None, 사유).
+    좌표 없는 레코드는 lat/lng 가 None 이고 not_self 에 셀프 필터 사유가 따로 들어간다."""
     name = clean_text(item.get("BPLC_NM"))
     if not name:
         return None, "상호 없음"
     coord = parse_coord(item)
-    if coord is None:
-        return None, "좌표 없음/오류"
     reason = None
     if exclude_gas_station and is_gas_station(item):
         reason = REASON_GAS_STATION
@@ -147,16 +188,20 @@ def normalize_item(item: dict, *, exclude_gas_station: bool = True) -> tuple[dic
         "name": name,
         "road_address": road,
         "address": lot or sgg or road or "",
-        "lat": coord[0],
-        "lng": coord[1],
+        "lat": coord[0] if coord else None,
+        "lng": coord[1] if coord else None,
         "phone": normalize_phone(item.get("CRWSH_TELNO")),
         "open_hours": format_open_hours(item.get("WKDY_OPER_BGNG_TM"), item.get("WKDY_OPER_END_TM")),
         "car_wash_type": clean_text(item.get("CWS_TYPE")),
         # 아래는 리포트·메타용(동기화 대상 아님)
         "sido": clean_text(item.get("CTPV_NM")),
         "sigungu": sgg,
+        "lot_missing": lot is None,  # address 가 시군구·도로명으로 대신 채워짐
         "source_modified_at": clean_text(item.get("LAST_MDFCN_PNT")),
     }
+    if coord is None:
+        record["not_self"] = reason
+        reason = REASON_NO_COORD
     return record, reason
 
 
@@ -165,14 +210,23 @@ def normalize_all(items: list[dict], *, exclude_gas_station: bool = True) -> Nor
     out = Normalized(source_total=len(items))
     by_id: dict[str, dict] = {}
     no_id: list[dict] = []
+    shared = _shared_coords(items)
+    out.region_centers = _region_centers(items, shared)
     for raw in items:
         item = strip_pii(raw)
         record, reason = normalize_item(item, exclude_gas_station=exclude_gas_station)
         ext = clean_text(item.get("MNG_NO"))
+        for org in {org_code(ext), clean_text(item.get("OPN_ATMY_GRP_CD"))} - {None}:
+            out.org_counts[org] += 1
+        if record is not None:
+            record["coord_shared"] = (record["lat"], record["lng"]) in shared
         if reason is not None:
             if ext:
                 out.excluded.setdefault(ext, reason)
-            if record is not None and ext:
+            if record is not None and ext and record["lat"] is None:
+                not_self = record.pop("not_self")
+                out.no_coord_records.append({**record, "exclude_reason": not_self} if not_self else record)
+            elif record is not None and ext:
                 out.excluded_records.append({**record, "exclude_reason": reason})
             continue
         if not ext:
@@ -187,6 +241,7 @@ def normalize_all(items: list[dict], *, exclude_gas_station: bool = True) -> Nor
     for ext in by_id:
         out.excluded.pop(ext, None)
     out.excluded_records = [r for r in out.excluded_records if r["external_id"] not in by_id]
+    out.no_coord_records = [r for r in out.no_coord_records if r["external_id"] not in by_id]
     out.records = sorted(by_id.values(), key=lambda r: r["external_id"])
     out.no_id = len(no_id)
     return out
@@ -211,6 +266,45 @@ def names_similar(a: str | None, b: str | None, threshold: float = 0.6) -> bool:
     if ka == kb or ka in kb or kb in ka:
         return True
     return SequenceMatcher(None, ka, kb).ratio() >= threshold
+
+
+# '중앙로 131번길 15' 처럼 띄어 쓴 번길·길을 '중앙로131번길 15' 로 붙인다. '중앙로 10 길동' 은 뒤가 숫자가 아니라 그대로 둔다.
+_SPLIT_ROAD = re.compile(r"(로|길)\s*(\d+)\s*(번[안가-하]?|[가-하])?\s*길(?=\s*\d)")
+_ROAD = re.compile(r"(\S+(?:로|길))\s*(\d+(?:-\d+)?)")
+
+
+def road_key(addr: str | None) -> str | None:
+    """'울산광역시 울주군 범서읍 장검1길 11' → '장검1길 11'(시도 표기·괄호 동명 차이 무시). 도로명이 없으면 None."""
+    text = re.sub(r"\([^)]*\)", " ", addr or "").replace("·", ".").replace("ㆍ", ".")
+    m = _ROAD.findall(_SPLIT_ROAD.sub(lambda g: f"{g[1]}{g[2]}{g[3] or ''}길", text))
+    return " ".join(m[-1]) if m else None
+
+
+_LOT = re.compile(r"(\S+(?:동|리|가))\s*(?:산\s*)?(\d+(?:-\d+)?)")
+
+
+def lot_key(addr: str | None) -> str | None:
+    """'경기도 양주시 남면 입암리 399-1 , 입암리 399-15' → '입암리 399-1'(첫 지번). 도로명 주소면 None."""
+    text = re.sub(r"\([^)]*\)", " ", addr or "")
+    m = None if road_key(text) else _LOT.search(text)
+    return " ".join(m.groups()) if m else None
+
+
+# 시도 이름은 바뀌거나 줄여 쓴다. 같은 시도면 같은 값으로 맞춘다(2026년 광주·전남 통합 포함).
+_SIDO = {alias: names[0] for names in (
+    ("서울", "서울특별시", "서울시"), ("부산", "부산광역시", "부산시"), ("대구", "대구광역시", "대구시"),
+    ("인천", "인천광역시", "인천시"), ("대전", "대전광역시", "대전시"), ("울산", "울산광역시", "울산시"),
+    ("세종", "세종특별자치시", "세종시"), ("경기", "경기도"), ("강원", "강원도", "강원특별자치도"),
+    ("충북", "충청북도"), ("충남", "충청남도"), ("전북", "전라북도", "전북특별자치도"),
+    ("전남광주", "전남광주통합특별시", "광주", "광주광역시", "전남", "전라남도"),
+    ("경북", "경상북도"), ("경남", "경상남도"), ("제주", "제주도", "제주특별자치도"),
+) for alias in names}
+
+
+def sido_key(value: str | None) -> str | None:
+    """시도명 또는 시도로 시작하는 주소 → 맞춘 시도. 시도로 시작하지 않으면 None."""
+    head = (clean_text(value) or "").split(" ")[0]
+    return _SIDO.get(head)
 
 
 def distance_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:

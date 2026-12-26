@@ -34,7 +34,7 @@ def write_csv(plan: dict, path: str) -> None:
             })
 
 
-def render_markdown(plan: dict, *, csv_name: str = "changes.csv", pending_reports: list[dict] | None = None,
+def render_markdown(plan: dict, *, csv_name: str = "changes.csv", pending_reports: dict | None = None,
                     title_note: str = "", examples: int = 8) -> str:
     rel, counts, stats = plan["release"], plan["counts"], plan["stats"]
     acts = plan["actions"]
@@ -60,7 +60,13 @@ def render_markdown(plan: dict, *, csv_name: str = "changes.csv", pending_report
         f"- 기존 PUBLIC {stats.get('existing_public', 0):,}행 / 그 외 출처 {stats.get('existing_other', 0):,}행",
         f"- 매칭: 관리번호 일치 {stats.get('matched_id', 0):,} · 관리번호 변경(좌표+상호) {stats.get('matched_rekey', 0):,}"
         f" · external_id 없던 행 연결 {stats.get('matched_link', 0):,}",
-        f"- 보호 필드 때문에 건너뛴 값: {stats.get('skipped_locked', 0)}",
+        f"- 보호 필드 때문에 건너뛴 값: {stats.get('skipped_locked', 0)}"
+        f" · 원본이 비어 있어 기존 값을 그대로 둔 칸: {stats.get('kept_values', 0)}",
+        f"- 사라짐 판정: {rel.get('missing_gap') or '-'}"
+        f" · 중복이라 폐업에서 뺀 곳 {stats.get('gone_duplicate', 0)}"
+        f" · 폐업 보류(간격 {stats.get('held_gap', 0)}, 지자체 단위 누락 의심 {stats.get('held_region', 0)},"
+        f" 자동 폐업 상한 초과 {stats.get('held_cap', 0)})",
+        f"- 수집 경로: {rel.get('source') or '-'} ({rel.get('collected_at') or '-'})",
         f"- 전체 목록: `{csv_name}` (decision=hold 는 반영 안 됨. 반영하려면 plan.json 해당 항목 decision 을 apply 로)",
         "",
         "## 시도별",
@@ -92,10 +98,18 @@ def render_markdown(plan: dict, *, csv_name: str = "changes.csv", pending_report
                 detail = (detail + " — " + "; ".join(diffs)) if diffs else detail
             lines.append(f"| {a['seq']} | {a.get('sido') or ''} | {a.get('name') or ''} | {detail.replace('|', '/')} | {a['decision']} |")
 
+    if plan.get("kept"):
+        names = {"phone": "전화", "road_address": "도로명", "address": "지번", "open_hours": "운영시간",
+                 "car_wash_type": "유형", "name": "상호"}
+        lines += ["", f"## 원본이 비어 기존 값을 그대로 둔 곳 — {len(plan['kept'])}곳", "",
+                  "| 관리번호 | 칸 |", "|---|---|"]
+        lines += [f"| {k['external_id']} | {', '.join(names.get(f, f) for f in k['fields'])} |" for k in plan["kept"]]
+
     if pending_reports is not None:
-        lines += ["", f"## 앱 제보(PENDING) — {len(pending_reports)}건", ""]
-        for r in pending_reports[:20]:
-            lines.append(f"- {r.get('created_at', '')} car_wash_id={r.get('car_wash_id')} type={r.get('type')}")
+        # 공개 저장소에 올라가므로 건수만 적는다(대상·시각·내용 없음)
+        lines += ["", f"## 앱 제보(PENDING) — {sum(pending_reports.values())}건", ""]
+        lines += [f"- {kind}: {n}건" for kind, n in sorted(pending_reports.items())]
+        lines.append("- 공개 키로 읽을 수 있는 범위의 건수다. 0건이어도 관리 화면에서 따로 확인할 것")
     lines += [
         "",
         "## 승인과 반영",

@@ -2,6 +2,7 @@
 
 두 경로를 지원하며 결과는 같은 형식(API 키 이름의 dict 목록)이다.
 - api : data.go.kr OpenAPI 15155084 (apis.data.go.kr/1741000/car_wash_info/info), 서비스키 필요, 100건씩 전체 페이지.
+        실패하면(auto) file 경로로 한 번 더 받는다.
 - file: 같은 원천의 전국 CSV(file.localdata.go.kr, 공공데이터 15075535 의 제공 URL), 키 불필요.
 
 수집본은 개인정보 컬럼(RPRSV_NM)을 뺀 뒤에만 디스크에 쓴다. 한 페이지라도 실패하면 전체를 실패로 처리한다
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import glob
 import http.client
 import io
 import json
@@ -32,6 +34,11 @@ USER_AGENT = "infowash-carwash-pipeline/1.0"
 KEY_ENV = "DATA_GO_KR_SERVICE_KEY"
 SHORT_PAGE_WAITS = (30, 60, 120, 240)  # 덜 온 페이지를 다시 요청하기 전 대기(초). 회차마다 하나씩
 COLLECT_BUDGET_SEC = 70 * 60  # 수집 전체 상한. 워크플로 timeout-minutes 보다 짧아야 실패 원인이 로그에 남는다
+
+RELEASES_DIR = os.path.join("data", "carwash", "releases")
+# 원본 전체 건수는 2026-12-01 16,244 → 12-23 16,034 → 12-26 15,997 로 한 달에 1~2% 움직였다. 5% 넘게 줄면 잘린 것으로 본다.
+MIN_KEEP_RATIO = 0.95
+MIN_SOURCE_TOTAL = 15000  # 직전 release 를 못 찾을 때의 하한
 
 # 전국 CSV 헤더(한글) → API 필드명
 CSV_HEADER_MAP = {
@@ -63,7 +70,7 @@ CSV_HEADER_MAP = {
 
 
 class CollectError(RuntimeError):
-    pass
+    total = 0  # 실패 전에 확인한 API totalCount(모르면 0)
 
 
 def _http_get(url: str, *, headers: dict | None = None, timeout: int = 60) -> tuple[int, bytes]:
@@ -114,8 +121,18 @@ def _is_complete(page: int, pages: int, total: int, got: int, page_total: int) -
     return page == pages and 0 < got == page_total - (page - 1) * NUM_OF_ROWS
 
 
-def collect_api(key: str, *, retries: int = 6, sleep: float = 0.3, log=None,
-                short_waits=SHORT_PAGE_WAITS, budget: float = COLLECT_BUDGET_SEC) -> list[dict]:
+def collect_api(key: str, **kw) -> list[dict]:
+    """_collect_api 와 같다. 실패하면 그때까지 확인한 totalCount 를 오류에 붙인다(전국 CSV 로 바꿀 때 비교용)."""
+    seen = {"total": 0}
+    try:
+        return _collect_api(key, seen, **kw)
+    except CollectError as e:
+        e.total = seen["total"]
+        raise
+
+
+def _collect_api(key: str, seen: dict, *, retries: int = 6, sleep: float = 0.3, log=None,
+                 short_waits=SHORT_PAGE_WAITS, budget: float = COLLECT_BUDGET_SEC) -> list[dict]:
     """전체 페이지를 순차로 받는다.
 
     오류 응답은 그 자리에서 다시 요청한다. 정상 응답인데 예상보다 적게 온 페이지(빈 목록 포함)는 모아 두었다가
@@ -162,6 +179,7 @@ def collect_api(key: str, *, retries: int = 6, sleep: float = 0.3, log=None,
 
     first, total = fetch(1)
     got[1], totals[1] = first, total
+    seen["total"] = total
     pages = math.ceil(total / NUM_OF_ROWS)
     log(f"API totalCount={total}, pages={pages}")
     for page in range(2, pages + 1):
@@ -226,21 +244,55 @@ def collect_file(*, retries: int = 3) -> list[dict]:
             if status == 200 and body[:15].lower().find(b"<html") < 0 and b"<!DOCTYPE" not in body[:50]:
                 return parse_csv_bytes(body)
             last = f"HTTP {status} {body[:120]!r}"
-        except (urllib.error.URLError, TimeoutError) as e:
+        except (OSError, http.client.HTTPException) as e:  # 중간에 끊긴 응답(IncompleteRead)도 다시 받는다
             last = repr(e)
         time.sleep(3 * attempt)
     raise CollectError(f"전국 CSV 다운로드 실패: {last}")
 
 
+def last_source_total(root: str = RELEASES_DIR) -> int:
+    """저장소에 있는 가장 최근 release(id 순)의 원본 전체 건수. 없으면 0."""
+    best = ("", 0)
+    for path in glob.glob(os.path.join(root, "*", "plan.json")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                rel = json.load(f)["release"]
+            best = max(best, (str(rel["id"]), int(rel["source_total"])))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return best[1]
+
+
+def _check_floor(items: list[dict]) -> None:
+    """전국 CSV 에는 전체 건수가 없어 잘린 파일을 알 수 없다. 직전 release 건수와 견준다."""
+    last = last_source_total()
+    floor = math.ceil(last * MIN_KEEP_RATIO) if last else MIN_SOURCE_TOTAL
+    if len(items) < floor:
+        raise CollectError(f"전국 CSV 건수 부족: {len(items)} < 하한 {floor}(직전 release {last or '없음'})")
+
+
 def collect(source: str = "auto", *, log=None) -> tuple[str, list[dict]]:
     key = os.environ.get(KEY_ENV, "").strip()
+    if source == "auto" and key:
+        try:
+            return "api", collect_api(key, log=log)
+        except CollectError as e:
+            # 같은 원천의 전국 CSV 로 한 번 더. 이것도 실패하거나 원본이 줄어 있으면 전체 실패
+            print(f"[warn] API 수집 실패, 전국 CSV 로 다시 받음: {e}", flush=True)
+            items = collect_file()
+            if len(items) < e.total * 0.99:
+                raise CollectError(f"전국 CSV 도 부족함: {len(items)} < totalCount {e.total}. API 오류: {e}") from None
+            _check_floor(items)
+            return "file", items
     if source == "auto":
-        source = "api" if key else "file"
+        source = "file"
     if source == "api":
         if not key:
             raise CollectError(f"{KEY_ENV} 가 없습니다")
         return "api", collect_api(key, log=log)
-    return "file", collect_file()
+    items = collect_file()
+    _check_floor(items)
+    return "file", items
 
 
 # ── 접근 시험(해외 러너 IP 차단 여부) ─────────────────────────────────

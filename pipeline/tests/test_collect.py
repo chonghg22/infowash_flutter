@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 import unittest
 import urllib.parse
 from unittest import mock
@@ -6,6 +8,7 @@ from unittest import mock
 from pipeline.carwash import collect as c
 
 KEY = "ab+c/d=="
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
 class FakeApi:
@@ -116,6 +119,60 @@ class CollectApiTest(unittest.TestCase):
     def test_budget_exceeded_reports_short_pages(self):
         with self.assertRaisesRegex(c.CollectError, "시간 초과.*2페이지 0/100건"):
             self.run_api(FakeApi(233, {2: [0] * 9}), budget=50)
+
+
+class AutoFallbackTest(unittest.TestCase):
+    def collect(self, api_error, csv_rows, last=1000):
+        with mock.patch.dict(c.os.environ, {c.KEY_ENV: KEY}), \
+                mock.patch.object(c, "_collect_api", side_effect=api_error), \
+                mock.patch.object(c, "last_source_total", return_value=last), \
+                mock.patch.object(c, "collect_file", return_value=[{}] * csv_rows):
+            return c.collect("auto")
+
+    def fail_after_total(self, total):
+        def run(key, seen, **_):
+            seen["total"] = total
+            raise c.CollectError("부족")
+        return run
+
+    def test_csv_used_when_api_fails(self):
+        used, items = self.collect(self.fail_after_total(1000), 995)
+        self.assertEqual((used, len(items)), ("file", 995))
+
+    def test_short_csv_still_fails(self):
+        with self.assertRaisesRegex(c.CollectError, "전국 CSV 도 부족함: 900 < totalCount 1000"):
+            self.collect(self.fail_after_total(1000), 900)
+
+    def test_first_page_failure_checks_csv_against_last_release(self):
+        """첫 페이지부터 실패하면 totalCount 를 모른다. 그래도 잘린 CSV 는 통과하면 안 된다."""
+        with self.assertRaisesRegex(c.CollectError, "15000 < 하한 15432"):
+            self.collect(self.fail_after_total(0), 15000, last=16244)
+        self.assertEqual(self.collect(self.fail_after_total(0), 15997, last=16244)[0], "file")
+        with self.assertRaisesRegex(c.CollectError, "하한 15000"):
+            self.collect(self.fail_after_total(0), 14999, last=0)
+
+    def test_file_source_is_checked_too(self):
+        with mock.patch.object(c, "last_source_total", return_value=16244), \
+                mock.patch.object(c, "collect_file", return_value=[]), self.assertRaises(c.CollectError):
+            c.collect("file")
+
+    def test_last_source_total_reads_newest_release(self):
+        with tempfile.TemporaryDirectory() as d:
+            for rid, body in (("2026-12", '{"release": {"id": "2026-12", "source_total": 16244}}'),
+                              ("2027-01", '{"release": {"id": "2027-01", "source_total": 15990}}'), ("2027-02", "깨진 파일")):
+                os.makedirs(os.path.join(d, rid))
+                with open(os.path.join(d, rid, "plan.json"), "w", encoding="utf-8") as f:
+                    f.write(body)
+            self.assertEqual(c.last_source_total(d), 15990)
+            self.assertEqual(c.last_source_total(os.path.join(d, "none")), 0)
+        self.assertGreater(c.last_source_total(os.path.join(ROOT, c.RELEASES_DIR)), 15000)  # 실제 저장소
+
+    def test_explicit_api_does_not_fall_back(self):
+        with mock.patch.dict(c.os.environ, {c.KEY_ENV: KEY}), \
+                mock.patch.object(c, "_collect_api", side_effect=c.CollectError("x")), \
+                mock.patch.object(c, "collect_file") as f, self.assertRaises(c.CollectError):
+            c.collect("api")
+        f.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import collections
 import datetime as dt
 import json
 import os
@@ -20,9 +21,9 @@ import sys
 from . import apply as apply_mod
 from . import collect as collect_mod
 from . import prep, report
-from .diff import DiffGuardError, Options, compute_plan
+from .diff import DiffGuardError, Options, compute_plan, missing_gap
 from .normalize import normalize_all, strip_pii
-from .supabase import Client, SupabaseError, export_existing
+from .supabase import Client, SupabaseError, export_existing, export_releases
 
 
 def _load_json(path):
@@ -86,6 +87,12 @@ def legacy_to_existing(items: list[dict]) -> list[dict]:
     return rows
 
 
+def _load_existing(path) -> tuple[list[dict], list[dict] | None]:
+    """export 결과({rows, releases}) 또는 행 목록만 있는 예전 형식 → (행, 반영된 release 목록)."""
+    data = _load_json(path)
+    return (data["rows"], data.get("releases")) if isinstance(data, dict) else (data, None)
+
+
 def cmd_collect(a):
     used, items = collect_mod.collect(a.source)
     _dump_json({"source": used, "collected_at": dt.datetime.now(dt.timezone.utc).isoformat(), "items": items}, a.out)
@@ -101,27 +108,37 @@ def cmd_existing_from_legacy(a):
 def cmd_export(a):
     c = Client.from_env()
     rows = export_existing(c)
-    _dump_json(rows, a.out)
-    print(f"car_wash {len(rows)} rows → {a.out}")
+    # 이 파일은 공개 저장소의 실행 산출물로 올라간다. 앱 사용자가 올린 미공개 행은 담지 않는다.
+    rows = [r for r in rows if (r.get("source") or "").upper() in ("PUBLIC", "KAKAO") or r.get("status") == "ACTIVE"]
+    releases = export_releases(c)
+    _dump_json({"rows": rows, "releases": releases}, a.out)
+    print(f"car_wash {len(rows)} rows, 반영된 release {None if releases is None else len(releases)} → {a.out}")
     if a.reports_out:
         try:
-            reps = c.select_all("report", "id,type,status,car_wash_id,created_at", {"status": "eq.PENDING"})
+            reps = c.select_all("report", "id,type", {"status": "eq.PENDING"})
         except SupabaseError as e:
             print(f"[warn] report 조회 실패(리포트에서 생략): {str(e)[:120]}")
             reps = None
-        _dump_json(reps, a.reports_out)
+        # 제보 내용·대상·시각은 공개하지 않고 종류별 건수만 남긴다
+        _dump_json(None if reps is None else dict(collections.Counter(r.get("type") or "?" for r in reps)), a.reports_out)
 
 
 def cmd_diff(a):
     norm = normalize_all(_raw_items(a.raw))
-    existing = _load_json(a.existing)
+    existing, releases = _load_existing(a.existing)
+    raw_meta = _load_json(a.raw)
+    if any(r["id"] == a.release for r in releases or []):
+        print(f"[중단] release {a.release} 는 이미 반영됨. 다시 돌리려면 다른 release id 를 쓸 것", file=sys.stderr)
+        return 3
+    count_missing, gap_note = missing_gap(
+        releases, raw_meta.get("collected_at") if isinstance(raw_meta, dict) else None)
     opts = Options(max_gone_ratio=a.max_gone_ratio)
     try:
-        plan = compute_plan(existing, norm, release_id=a.release, opts=opts)
+        plan = compute_plan(existing, norm, release_id=a.release, opts=opts,
+                            count_missing=count_missing, gap_note=gap_note)
     except DiffGuardError as e:
         print(f"[중단] {e}", file=sys.stderr)
         return 3
-    raw_meta = _load_json(a.raw)
     if isinstance(raw_meta, dict):
         plan["release"]["source"] = raw_meta.get("source")
         plan["release"]["collected_at"] = raw_meta.get("collected_at")
@@ -172,7 +189,7 @@ def cmd_rollback(a):
 
 
 def cmd_prep_backfill(a):
-    existing = _load_json(a.existing)
+    existing, _ = _load_existing(a.existing)
     matches, unmatched = prep.backfill(existing, _load_json(a.legacy))
     os.makedirs(a.out_dir, exist_ok=True)
     prep.write_rows_csv(matches, os.path.join(a.out_dir, "backfill_matches.csv"))
@@ -192,7 +209,8 @@ def cmd_prep_backfill(a):
 
 
 def cmd_prep_dedupe(a):
-    pairs = prep.find_duplicates(_load_json(a.existing), radius_m=a.radius)
+    existing, _ = _load_existing(a.existing)
+    pairs = prep.find_duplicates(existing, radius_m=a.radius)
     os.makedirs(a.out_dir, exist_ok=True)
     prep.write_rows_csv(pairs, os.path.join(a.out_dir, "dedupe_pairs.csv"))
     with open(os.path.join(a.out_dir, "dedupe.sql"), "w", encoding="utf-8") as f:
@@ -200,7 +218,7 @@ def cmd_prep_dedupe(a):
     high = sum(1 for p in pairs if p["confidence"] == "high")
     print(f"중복 후보 {len(pairs)} (high {high}, review {len(pairs) - high})")
     if a.tier1:
-        rows = prep.classify_tier1(pairs, _load_json(a.existing))
+        rows = prep.classify_tier1(pairs, existing)
         t1 = [p for p in rows if p["tier"] == "1차"]
         prep.write_rows_csv(t1, os.path.join(a.out_dir, "tier1_pairs.csv"))
         prep.write_rows_csv([p for p in rows if p["confidence"] == "high" and p["tier"] != "1차"],
