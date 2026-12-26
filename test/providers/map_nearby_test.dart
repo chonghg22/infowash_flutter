@@ -81,4 +81,32 @@ void main() {
     slowB.complete(jsonResponse([]));
     await settle();
   });
+
+  for (final (name, first, radius) in [
+    ('반경을 넓히면 앞 반경의 수를 새 반경의 수로', [carWashRow('a')], 10.0),
+    ('앞 결과가 0곳이면 바로 옆도 0곳이라고', <Map<String, dynamic>>[], 3.0),
+  ]) {
+    test('$name 보여 주지 않는다', () async {
+      final backend = await FakeBackend.start();
+      final slow = Completer<http.Response>();
+      var calls = 0;
+      backend.on('/rpc/get_nearby_car_washes',
+          (_) => ++calls == 1 ? jsonResponse(first) : slow.future);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.listen(mapNearbyCarWashesProvider, (_, __) {});
+      final params = container.read(mapSearchParamsProvider.notifier);
+      params.state = (lat: 37.5, lng: 127, radiusKm: 3);
+      await settle();
+      expect(container.read(mapNearbyCarWashesProvider).value,
+          hasLength(first.length));
+
+      params.state = (lat: 37.501, lng: 127, radiusKm: radius);
+      await settle();
+      expect(container.read(mapNearbyCarWashesProvider).isLoading, isTrue);
+      slow.complete(jsonResponse([carWashRow('a'), carWashRow('b')]));
+      await settle();
+      expect(container.read(mapNearbyCarWashesProvider).value, hasLength(2));
+    });
+  }
 }
