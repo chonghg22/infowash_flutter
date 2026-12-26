@@ -232,6 +232,63 @@ class RegionAndRoadTest(unittest.TestCase):
         joined = src("NEW", "현대셀프세차장", 37.265, 127.002, LCTN_ROAD_NM_ADDR="경기도 수원시 중앙로131번길 15", **gg)
         self.assertEqual(self.ops(r, joined), [("update", "apply", "r1")])
 
+    def pair(self, old, new, *, org="", new_org=""):
+        """같은 상호·도로명·번호, 새 관리번호, 약 550m 떨어진 좌표. (시도, 시군구, 도로명 주소)끼리 짝짓는지."""
+        sido, sigungu, road = new
+        r = row("r1", mng(org, 1, 2020) if org else "OLD", "현대셀프세차장", 37.500, 127.0, road_address=old,
+                address="옛동 1-2", source_missing_months=1)
+        rec = src(mng(new_org, 2, 2026) if new_org else "NEW", "현대셀프세차장", 37.505, 127.0, CTPV_NM=sido, SGG_NM=sigungu,
+                  LCTN_ROAD_NM_ADDR=road, LCTN_LOTNO_ADDR="")
+        around = [src(mng(o, 90 + i, 2021), f"딴집{o}", 37.9, 127.5 + i * .1, CWS_TYPE="손세차", CTPV_NM=sido, SGG_NM=sigungu)
+                  for i, o in enumerate({org, new_org} - {""})]  # 지자체 단위 누락 보류에 걸리지 않게
+        return self.ops(r, rec, *around)
+
+    SAME = [("update", "apply", "r1")]
+    OTHER = [("insert", "apply", None), ("close", "apply", "r1")]
+
+    def test_gu_word_inside_other_gu_in_same_sido(self):
+        for sido, gu, other in (("부산광역시", "강서구", "서구"), ("대구광역시", "달서구", "서구")):
+            old = f"{sido} {gu} 가로 10"
+            self.assertEqual(self.pair(old, (sido, other, f"{sido} {other} 가로 10")), self.OTHER, gu)
+            self.assertEqual(self.pair(old, (sido, gu, old)), self.SAME, gu)
+
+    def test_address_without_sido_uses_org_code(self):
+        new = ("전남광주통합특별시", "북구", "전남광주통합특별시 북구 우치로 146(동림동)")
+        self.assertEqual(self.pair("우치로 146(동림동)", new, org="5820000", new_org="5820000"), self.SAME)
+        self.assertEqual(self.pair("우치로 146(동림동)", new, org="5810000", new_org="5820000"), self.OTHER)
+        self.assertEqual(self.pair("우치로 146(동림동)", new), self.OTHER)  # 관리번호 형식이 달라 코드를 모름
+        # 시군구가 적혀 있어도 시도가 없으면 코드가 같아야 한다
+        self.assertEqual(self.pair("북구 우치로 146", new, org="5810000", new_org="5820000"), self.OTHER)
+
+    def test_address_without_sigungu_uses_org_code(self):
+        old, new = "인천광역시 가로 10", ("인천광역시", "미추홀구", "인천광역시 미추홀구 가로 10")
+        self.assertEqual(self.pair(old, new, org="3510500", new_org="3510500"), self.SAME)
+        self.assertEqual(self.pair(old, new, org="3530000", new_org="3510500"), self.OTHER)
+
+    def test_same_org_code_does_not_override_other_sido(self):
+        self.assertEqual(self.pair("울산광역시 남구 가로 10", ("부산광역시", "남구", "부산광역시 남구 가로 10"),
+                                   org="3310000", new_org="3310000"), self.OTHER)
+
+    def test_renamed_sido(self):
+        for old, new, sigungu in (("전라북도", "전북특별자치도", "군산시"), ("광주광역시", "전남광주통합특별시", "광산구"),
+                                  ("전라남도", "전남광주통합특별시", "순천시"), ("강원도", "강원특별자치도", "춘천시")):
+            self.assertEqual(self.pair(f"{old} {sigungu} 가로 10", (new, sigungu, f"{new} {sigungu} 가로 10")), self.SAME, old)
+        self.assertEqual(self.pair("강원도 고성군 가로 10", ("경상남도", "고성군", "경상남도 고성군 가로 10")), self.OTHER)
+
+    def test_renamed_incheon_gu(self):
+        def pair(old, new, **kw):
+            return self.pair(old, ("인천광역시", new, f"인천광역시 {new} 가로 10"), **kw)
+        for old, new in (("서구", "서해구"), ("서구", "검단구"), ("중구", "제물포구"), ("동구", "제물포구"), ("중구", "영종구")):
+            self.assertEqual(pair(f"인천광역시 {old} 가로 10", new), self.SAME, (old, new))
+        for old, new in (("동구", "영종구"), ("중구", "서해구"), ("서구", "제물포구"), ("남동구", "제물포구"),
+                         ("서해구", "검단구"), ("제물포구", "영종구")):
+            self.assertEqual(pair(f"인천광역시 {old} 가로 10", new), self.OTHER, (old, new))
+        # 옛 이름이 다른 칸에만 남아 있으면 새 이름을 믿는다
+        self.assertEqual(pair("인천광역시 제물포구 가로 10 (중구 신흥동)", "영종구"), self.OTHER)
+        # 별칭은 인천에만 쓴다
+        self.assertEqual(self.pair("부산광역시 서구 가로 10", ("인천광역시", "서해구", "인천광역시 서해구 가로 10")), self.OTHER)
+        self.assertEqual(self.pair("부산광역시 서구 가로 10", ("부산광역시", "서해구", "부산광역시 서해구 가로 10")), self.OTHER)
+
 
 class SourceTraceTest(unittest.TestCase):
     """PR #9 리뷰 2·4·5·6번."""
@@ -286,6 +343,19 @@ class SourceTraceTest(unittest.TestCase):
             return {a["decision"] for a in p["actions"]}, p["counts"].get("폐업", 0), p["stats"].get("held_cap")
         self.assertEqual(closing(10), ({"apply"}, 10, None))
         self.assertEqual(closing(11), ({"hold"}, 0, 11))
+
+    def test_report_tells_how_to_release_held_closings(self):
+        def plan(n):
+            rows = [row(f"g{i}", f"G{i}", f"사라진{chr(0xAC00 + i * 99)}셀프", 35.0 + i * .05, 129.5, **self.GONE) for i in range(n)]
+            return plan_for(rows, [], max_gone_ratio=.9)
+        p = plan(11)
+        md = render_markdown(p)
+        for text in ("11곳으로 상한 10곳", "다음 달에도 다시 세어지므로", "releases/T/plan.json --decision apply --seq", '--reason-prefix "자동 폐업"'):
+            self.assertIn(text, md)
+        # 안내한 접두어로 승인하면 실제로 폐업 11건이 반영 대상이 된다
+        self.assertEqual(set_decisions(p, decision="apply", reason_prefix="자동 폐업"), 11)
+        self.assertEqual([a["op"] for a in rpc_payload(p)["p_plan"]["actions"]], ["close"] * 11)
+        self.assertNotIn("상한 초과 — 사람이", render_markdown(plan(10)))
 
     def test_new_far_from_its_region_is_held(self):
         guri = dict(CTPV_NM="경기도", SGG_NM="구리시")

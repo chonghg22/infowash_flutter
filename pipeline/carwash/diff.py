@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from .normalize import (
     REASON_GAS_STATION,
+    RENAMED_SIGUNGU,
     SYNC_FIELDS,
     Normalized,
     clean_text,
@@ -128,19 +129,23 @@ def _same_road(row: dict, rec: dict) -> bool | None:
 
 def _same_region(row: dict, rec: dict) -> bool:
     """시도와 시군구가 모두 같은지(단어 단위). 중구·남구·북구는 여러 시도에 있고 '북구'는 '강북구'에도 들어 있다."""
+    org = org_code(row.get("external_id"))
+    same_org = org is not None and org == org_code(rec.get("external_id"))
     sido = sido_key(row.get("road_address")) or sido_key(row.get("address"))
     if sido is None:
         # '우치로 146' 처럼 시도 없이 적힌 기존 행은 관리번호의 지자체 코드로 대신 확인한다
-        org = org_code(row.get("external_id"))
-        if org is None or org != org_code(rec.get("external_id")):
-            return False
-    elif sido != sido_key(rec.get("sido")):
+        return same_org
+    if sido != sido_key(rec.get("sido")):
         return False
     sigungu = rec.get("sigungu")
-    if not sigungu or sigungu == "없음":  # 세종은 시군구가 '없음'
-        return sido is not None
+    if same_org or not sigungu or sigungu == "없음":  # 세종은 시군구가 '없음'
+        return True  # 지자체 코드가 같으면 주소에 시군구가 없거나 옛 이름이어도 같은 지자체다
     words = f"{row.get('road_address') or ''} {row.get('address') or ''}".replace("(", " ").split()
-    return any(w.startswith(sigungu) for w in words)  # 원본의 '남양주' ↔ 주소의 '남양주시'
+    if any(w.startswith(sigungu) for w in words):  # 원본의 '남양주' ↔ 주소의 '남양주시'
+        return True
+    renamed = RENAMED_SIGUNGU.get(sido, {})
+    # 새 구 이름이 이미 적힌 행은 그 이름만 믿는다(지번 칸에만 옛 이름이 남은 제물포구 행을 영종구로 보지 않게)
+    return not any(w in renamed for w in words) and any(w in renamed.get(sigungu, ()) for w in words)
 
 
 def _same_lot(row: dict, rec: dict) -> bool:
@@ -585,7 +590,7 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
     closing = [a for a in actions if a["op"] == "close" and a["decision"] == "apply"]
     close_cap = max(opts.max_close_min, int(base * opts.max_close_ratio))
     if len(closing) > close_cap:
-        stats["held_cap"] = len(closing)
+        stats["held_cap"], stats["close_cap"] = len(closing), close_cap
         for a in closing:
             a.update(category=CAT_REVIEW, decision="hold",
                      reason=f"자동 폐업 {len(closing)}곳이 상한 {close_cap}곳을 넘어 전부 보류: {a['reason']}")
