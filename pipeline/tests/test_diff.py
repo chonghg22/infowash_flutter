@@ -177,6 +177,16 @@ class JanuaryReadinessTest(unittest.TestCase):
         self.assertEqual({a["decision"] for a in acts}, {"hold"})
         self.assertIn("원본이 0건", acts[0]["reason"])
 
+    def test_duplicates_still_count_toward_overall_guard(self):
+        rows, items = [], []
+        for i in range(6):  # 옛 행 6 + 새 행 6 + 필러 30 → 6/42 > 10%
+            road = f"울산 중구 가로 {i + 1}"
+            rows += [row(f"o{i}", f"O{i}", f"가{i}셀프", 0, 0, road_address=road),
+                     row(f"n{i}", f"N{i}", f"가{i}셀프", 35 + i * .05, 129.0, road_address=road)]
+            items.append(src(f"N{i}", f"가{i}셀프", 35 + i * .05, 129.0, LCTN_ROAD_NM_ADDR=road))
+        with self.assertRaisesRegex(DiffGuardError, "6/42"):
+            plan_for(rows, items)
+
     def test_empty_existing_is_stopped(self):
         with self.assertRaises(DiffGuardError):
             compute_plan([], normalize_all(FILLER_SRC), release_id="T")

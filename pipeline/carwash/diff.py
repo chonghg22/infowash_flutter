@@ -440,9 +440,10 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
         gone.append(row)
     base = max(1, sum(1 for r in public_rows if r.get("external_id") and (r.get("status") or "ACTIVE") == "ACTIVE"))
     stats["gone"] = len(gone)
-    if public_rows and len(gone) / base > opts.max_gone_ratio:
+    absent = len(gone) + stats["gone_duplicate"]  # 중복으로 뺀 행도 관리번호는 원본에 없으므로 기준에는 그대로 센다
+    if public_rows and absent / base > opts.max_gone_ratio:
         raise DiffGuardError(
-            f"원본에서 사라진 행이 {len(gone)}/{base} ({len(gone)/base:.0%}) — 부분 수집 의심. "
+            f"원본에서 사라진 행이 {absent}/{base} ({absent/base:.0%}) — 부분 수집 의심. "
             f"기준 {opts.max_gone_ratio:.0%} 초과로 중단"
         )
     org_base = defaultdict(int)
