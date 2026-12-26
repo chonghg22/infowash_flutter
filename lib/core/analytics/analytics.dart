@@ -79,7 +79,7 @@ class Analytics {
       );
       instance.appOpen(firstOpen: firstOpen);
     } catch (e) {
-      debugPrint('[Analytics] init 실패(무시): $e');
+      debugPrint('[Analytics] init 실패(무시): ${e.runtimeType}');
     }
   }
 

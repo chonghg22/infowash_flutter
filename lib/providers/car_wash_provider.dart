@@ -33,8 +33,8 @@ final nearbyCarWashesProvider =
     return data
         .map((e) => CarWash.fromJson(e as Map<String, dynamic>))
         .toList();
-  } catch (e, st) {
-    debugPrint('[nearbyCarWashesProvider] error: $e\n$st');
+  } catch (e) {
+    debugPrint('[nearbyCarWashesProvider] error: ${e.runtimeType}');
     return [];
   }
 });
@@ -45,8 +45,8 @@ final carWashListProvider =
   try {
     final repo = ref.watch(carWashRepositoryProvider);
     return await repo.fetchList(searchQuery: query);
-  } catch (e, st) {
-    debugPrint('[carWashListProvider] error: $e\n$st');
+  } catch (e) {
+    debugPrint('[carWashListProvider] error: ${e.runtimeType}');
     return [];
   }
 });

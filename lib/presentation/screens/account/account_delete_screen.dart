@@ -74,7 +74,7 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
         try {
           await clear();
         } catch (e) {
-          debugPrint('기기 데이터 정리 실패: $e');
+          debugPrint('기기 데이터 정리 실패: ${e.runtimeType}');
         }
       }
       router.go(AppRoutes.home);

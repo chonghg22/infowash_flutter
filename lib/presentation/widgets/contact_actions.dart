@@ -19,7 +19,7 @@ Future<void> callPhone(BuildContext context, String phone) async {
   try {
     if (await canLaunchUrl(uri) && await launchUrl(uri)) return;
   } catch (e) {
-    debugPrint('전화 연결 실패: $e');
+    debugPrint('전화 연결 실패: ${e.runtimeType}');
   }
   messenger.showSnackBar(const SnackBar(content: Text('전화 앱을 열 수 없어요')));
 }
@@ -64,7 +64,7 @@ Future<void> openDirections(
       return;
     }
   } catch (e) {
-    debugPrint('길찾기 열기 실패: $e');
+    debugPrint('길찾기 열기 실패: ${e.runtimeType}');
   }
   messenger.showSnackBar(const SnackBar(content: Text('지도를 열 수 없어요')));
 }

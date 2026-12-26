@@ -130,7 +130,7 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
       debugPrint('🗑️ delete-account 실패: ${e.status} ${e.details}');
       return '서버 응답 ${e.status}';
     } catch (e) {
-      debugPrint('🗑️ delete-account 오류: $e');
+      debugPrint('🗑️ delete-account 오류: ${e.runtimeType}');
       return '네트워크 연결을 확인해 주세요.';
     }
     // 서버에서 사용자가 지워졌으므로 로컬 세션만 정리한다.
@@ -148,7 +148,7 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
     } catch (e) {
       // 이 기기의 세션은 서버 응답과 관계없이 먼저 지워진다. 오류 상태로 두면
       // 다음 로그인 화면에 '로그인 중 오류'가 뜬다.
-      debugPrint('서버 로그아웃 실패(기기에서는 로그아웃됨): $e');
+      debugPrint('서버 로그아웃 실패(기기에서는 로그아웃됨): ${e.runtimeType}');
     }
     state = const AsyncValue.data(null);
   }
