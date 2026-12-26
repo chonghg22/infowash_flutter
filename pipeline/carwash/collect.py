@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import glob
 import http.client
 import io
 import json
@@ -33,6 +34,11 @@ USER_AGENT = "infowash-carwash-pipeline/1.0"
 KEY_ENV = "DATA_GO_KR_SERVICE_KEY"
 SHORT_PAGE_WAITS = (30, 60, 120, 240)  # 덜 온 페이지를 다시 요청하기 전 대기(초). 회차마다 하나씩
 COLLECT_BUDGET_SEC = 70 * 60  # 수집 전체 상한. 워크플로 timeout-minutes 보다 짧아야 실패 원인이 로그에 남는다
+
+RELEASES_DIR = os.path.join("data", "carwash", "releases")
+# 원본 전체 건수는 2026-12-01 16,244 → 12-23 16,034 → 12-26 15,997 로 한 달에 1~2% 움직였다. 5% 넘게 줄면 잘린 것으로 본다.
+MIN_KEEP_RATIO = 0.95
+MIN_SOURCE_TOTAL = 15000  # 직전 release 를 못 찾을 때의 하한
 
 # 전국 CSV 헤더(한글) → API 필드명
 CSV_HEADER_MAP = {
@@ -244,6 +250,27 @@ def collect_file(*, retries: int = 3) -> list[dict]:
     raise CollectError(f"전국 CSV 다운로드 실패: {last}")
 
 
+def last_source_total(root: str = RELEASES_DIR) -> int:
+    """저장소에 있는 가장 최근 release(id 순)의 원본 전체 건수. 없으면 0."""
+    best = ("", 0)
+    for path in glob.glob(os.path.join(root, "*", "plan.json")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                rel = json.load(f)["release"]
+            best = max(best, (str(rel["id"]), int(rel["source_total"])))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return best[1]
+
+
+def _check_floor(items: list[dict]) -> None:
+    """전국 CSV 에는 전체 건수가 없어 잘린 파일을 알 수 없다. 직전 release 건수와 견준다."""
+    last = last_source_total()
+    floor = math.ceil(last * MIN_KEEP_RATIO) if last else MIN_SOURCE_TOTAL
+    if len(items) < floor:
+        raise CollectError(f"전국 CSV 건수 부족: {len(items)} < 하한 {floor}(직전 release {last or '없음'})")
+
+
 def collect(source: str = "auto", *, log=None) -> tuple[str, list[dict]]:
     key = os.environ.get(KEY_ENV, "").strip()
     if source == "auto" and key:
@@ -255,6 +282,7 @@ def collect(source: str = "auto", *, log=None) -> tuple[str, list[dict]]:
             items = collect_file()
             if len(items) < e.total * 0.99:
                 raise CollectError(f"전국 CSV 도 부족함: {len(items)} < totalCount {e.total}. API 오류: {e}") from None
+            _check_floor(items)
             return "file", items
     if source == "auto":
         source = "file"
@@ -262,7 +290,9 @@ def collect(source: str = "auto", *, log=None) -> tuple[str, list[dict]]:
         if not key:
             raise CollectError(f"{KEY_ENV} 가 없습니다")
         return "api", collect_api(key, log=log)
-    return "file", collect_file()
+    items = collect_file()
+    _check_floor(items)
+    return "file", items
 
 
 # ── 접근 시험(해외 러너 IP 차단 여부) ─────────────────────────────────

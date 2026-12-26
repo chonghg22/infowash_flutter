@@ -37,7 +37,7 @@ def src(mng, name, lat, lng, **kw):
 def filler():
     rows = [dict(id=f"10000000-0000-0000-0000-{i:012d}", name=f"필러셀프{i}", address=f"지번 F{i}",
                  road_address=f"도로명 F{i}", lat=36.0 + i * 0.05, lng=128.0, external_id=f"F{i}") for i in range(30)]
-    items = [src(f"F{i}", f"필러셀프{i}", 36.0 + i * 0.05, 128.0) for i in range(30)]
+    items = [src(f"F{i}", f"필러셀프{i}", 36.0 + i * 0.05, 128.0, SGG_NM="필러군") for i in range(30)]
     return rows, items
 
 

@@ -16,16 +16,19 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from .normalize import (
+    REASON_GAS_STATION,
     SYNC_FIELDS,
     Normalized,
     clean_text,
     distance_m,
     in_korea,
+    lot_key,
     name_key,
     names_similar,
     normalize_phone,
     org_code,
     road_key,
+    sido_key,
 )
 
 CAT_NEW = "신규"
@@ -52,6 +55,14 @@ class Options:
     max_gone_ratio: float = 0.10  # 사라진 행 비율이 이보다 크면 부분 수집으로 보고 중단
     region_gone_min: int = 3  # 한 지자체에서 이만큼 이상이면서
     region_gone_ratio: float = 0.30  # 기존 행의 이 비율 이상 사라지면 지자체 단위 누락으로 보고 폐업을 보류
+    max_no_coord_ratio: float = 0.10  # 좌표 없는 원본 비율(12월 약 1%)이 이보다 크면 원본 오류로 보고 중단
+    # 자동 폐업 상한(기존 행 대비). 12월 자료로 돌리면 9개월치가 쌓인 2027-01 이 27곳(1.9%), 그다음 달이 7곳(0.5%).
+    # 원본 5%가 고르게 두 달 빠지면 45곳(3.2%)이라 여기서 걸린다. 넘으면 폐업만 전부 보류한다.
+    max_close_ratio: float = 0.025
+    max_close_min: int = 10  # 이 이하면 비율과 상관없이 상한을 적용하지 않는다
+    # 신규 좌표가 시군구 원본 좌표의 중앙값에서 이보다 멀면 좌표 오류로 보고 보류(자치구 / 시·군)
+    far_gu_km: float = 15.0
+    far_sigun_km: float = 30.0
 
 
 class DiffGuardError(RuntimeError):
@@ -116,11 +127,35 @@ def _same_road(row: dict, rec: dict) -> bool | None:
 
 
 def _same_region(row: dict, rec: dict) -> bool:
-    addr = f"{row.get('road_address') or ''} {row.get('address') or ''}"
-    region = rec.get("sigungu")
-    if not region or region == "없음":  # 세종은 시군구가 '없음'
-        region = rec.get("sido")
-    return bool(region) and region in addr
+    """시도와 시군구가 모두 같은지(단어 단위). 중구·남구·북구는 여러 시도에 있고 '북구'는 '강북구'에도 들어 있다."""
+    sido = sido_key(row.get("road_address")) or sido_key(row.get("address"))
+    if sido is None:
+        # '우치로 146' 처럼 시도 없이 적힌 기존 행은 관리번호의 지자체 코드로 대신 확인한다
+        org = org_code(row.get("external_id"))
+        if org is None or org != org_code(rec.get("external_id")):
+            return False
+    elif sido != sido_key(rec.get("sido")):
+        return False
+    sigungu = rec.get("sigungu")
+    if not sigungu or sigungu == "없음":  # 세종은 시군구가 '없음'
+        return sido is not None
+    words = f"{row.get('road_address') or ''} {row.get('address') or ''}".replace("(", " ").split()
+    return any(w.startswith(sigungu) for w in words)  # 원본의 '남양주' ↔ 주소의 '남양주시'
+
+
+def _same_lot(row: dict, rec: dict) -> bool:
+    lots = {lot_key(row.get("address")), lot_key(row.get("road_address"))} - {None}  # 도로명 칸에 지번이 든 행도 있다
+    return bool(lots) and lot_key(rec.get("address")) in lots and _same_region(row, rec)
+
+
+def _address_conflict(row: dict, rec: dict, fields: dict, kept: list[str]) -> str | None:
+    """주소를 자동으로 바꾸면 화면과 어긋나거나 다른 곳이 될 수 있는 경우의 설명."""
+    old = clean_text(row.get("road_address"))
+    if "road_address" in fields and old and road_key(old) and road_key(old) != road_key(rec.get("road_address")):
+        return "도로명 주소가 실제로 바뀜(이전 가능)" + (", 지번은 원본이 비어 옛 값" if "address" in kept else "")
+    if "address" in fields and "road_address" in kept and not road_key(old):
+        return "도로명 칸에 옛 지번이 들어 있어 고친 지번이 앱에 보이지 않음"
+    return None
 
 
 def _field_changes(row: dict, rec: dict, opts: Options, locked: set[str]):
@@ -161,8 +196,11 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
     opts = opts or Options()
     if not existing:
         raise DiffGuardError("기존 세차장 목록이 비어 있음 — DB 읽기 실패 의심(전부 신규로 들어가는 것을 막음)")
+    if len(norm.no_coord_records) > norm.source_total * opts.max_no_coord_ratio:
+        raise DiffGuardError(f"좌표 없는 원본이 {len(norm.no_coord_records)}/{norm.source_total} — 원본 오류 의심으로 중단")
     actions: list[dict] = []
     seen_ids: list[str] = []
+    kept_rows: list[dict] = []
     stats = defaultdict(int)
 
     def add(category, op, decision, *, row=None, rec=None, fields=None, before=None, reason="", dist=None, extra=None):
@@ -230,10 +268,16 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
     by_road, by_name = defaultdict(list), defaultdict(list)
     for rec in rest_src + norm.excluded_records:  # 제외 규칙에 걸린 원본도 후보(같은 곳이면 '제외 규칙'으로 판정)
         grid.add(rec["lat"], rec["lng"], rec)
+    # 좌표 없는 원본은 도로명·지번·전화·상호로만 견준다
+    by_lot, by_phone = defaultdict(list), defaultdict(list)
+    for rec in rest_src + norm.excluded_records + norm.no_coord_records:
         by_road[road_key(rec.get("road_address"))].append(rec)
+        by_lot[lot_key(rec.get("address"))].append(rec)
+        by_phone[rec.get("phone")].append(rec)
         if not rec.get("exclude_reason"):
             by_name[name_key(rec["name"])].append(rec)
-    by_road.pop(None, None)
+    for index in (by_road, by_lot, by_phone):
+        index.pop(None, None)
     row_names = defaultdict(list)
     for row in rest_rows:
         row_names[name_key(row.get("name"))].append(row)
@@ -251,10 +295,14 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
         if row.get("external_id") and row["external_id"] in norm.excluded:
             continue
         at = (float(row["lat"]), float(row["lng"]))
+
+        def dist_to(rec):
+            return math.inf if rec["lat"] is None else distance_m(*at, rec["lat"], rec["lng"])
+
         # 도로명 주소와 상호가 같으면 좌표가 멀어도 같은 곳(지자체가 좌표를 새로 넣거나 임시 좌표를 쓴 경우)
         for rec in by_road.get(road_key(row.get("road_address")), ()):
             if _same_road(row, rec) and names_similar(row.get("name"), rec["name"]):
-                add_cand(0, distance_m(*at, rec["lat"], rec["lng"]), row, rec, "same")
+                add_cand(0, dist_to(rec), row, rec, "도로명·상호" if rec["lat"] is None else "same")
         for rec in grid.near(*at):
             d = distance_m(*at, rec["lat"], rec["lng"])
             if d > opts.rekey_radius_m:
@@ -268,11 +316,23 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
                 add_cand(1, d, row, rec, "same")
             elif d <= opts.same_spot_m:
                 add_cand(2, d, row, rec, "spot")
+        # 지번이나 전화가 같고 상호가 비슷함 → 같은 곳일 가능성이 크지만 자동 반영하지 않고 확인
+        lots = {lot_key(row.get("address")), lot_key(row.get("road_address"))} - {None}
+        for basis, recs in (("지번·상호", [r for k in lots for r in by_lot.get(k, ())]),
+                            ("전화·상호", by_phone.get(normalize_phone(row.get("phone")), ()))):
+            for rec in recs:
+                if _same_region(row, rec) and names_similar(row.get("name"), rec["name"]):
+                    add_cand(2.5, dist_to(rec), row, rec, basis)
         # 같은 시군구에 상호가 똑같은 곳이 양쪽에 하나씩만 남음 → 이전·주소 정정일 수 있어 폐업+신규로 나누지 않고 확인
         key = name_key(row.get("name"))
         same_name = [r for r in by_name.get(key, ()) if _same_region(row, r)]
         if len(key) >= 2 and len(same_name) == 1 and sum(_same_region(r, same_name[0]) for r in row_names[key]) == 1:
-            add_cand(3, distance_m(*at, same_name[0]["lat"], same_name[0]["lng"]), row, same_name[0], "name")
+            add_cand(3, dist_to(same_name[0]), row, same_name[0], "상호")
+    def add_duplicate(row, owner_id):
+        # 관리번호가 바뀐 같은 곳이 이미 다른 행으로 들어와 있음. 폐업으로 닫으면 리뷰·즐겨찾기가 숨은 행에 남는다
+        add(CAT_REVIEW, "close", "hold", row=row, fields={"status": "CLOSED"}, before={"status": _status(row)},
+            reason="같은 곳이 다른 관리번호로 이미 있음(폐업 아님, 중복 병합 대상)", extra={"duplicate_of": owner_id})
+
     cands.sort(key=lambda c: c[0])
     used_rows, used_src = set(), set()
     for (*_, d, rid, ext), row, rec, how in cands:
@@ -280,6 +340,12 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
             continue
         used_rows.add(rid)
         used_src.add(ext)
+        d = None if math.isinf(d) else d
+        owner = owner_by_ext.get(ext)
+        if owner not in (None, rid) and _status(row) == "ACTIVE" and _status(live_by_id.get(owner, {"status": "-"})) == "ACTIVE":
+            stats["gone_duplicate"] += 1
+            add_duplicate(row, owner)
+            continue
         if rec.get("exclude_reason"):
             if _status(row) == "ACTIVE":
                 seen_ids.append(row["id"])
@@ -294,14 +360,17 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
             matched.append((row, rec, "rekey" if row.get("external_id") else "link"))
         elif _status(row) != "ACTIVE":
             used_src.discard(ext)  # 숨긴 행과 자리·이름만 같은 원본은 신규 판정으로 넘긴다
-        elif how == "name":
-            fields = {"external_id": ext, "road_address": rec["road_address"], "address": rec["address"]}
+        elif how != "spot":
+            seen_ids.append(rid)
+            fields = {"external_id": ext, "road_address": rec["road_address"],
+                      "address": None if rec["lot_missing"] and row.get("address") else rec["address"]}
             if not rec.get("coord_shared"):
                 fields.update(lat=rec["lat"], lng=rec["lng"])
-            fields = {k: v for k, v in fields.items() if v}
+            fields = {k: v for k, v in fields.items() if v and v != row.get(k)}
+            where = "원본에 좌표 없음" if d is None else f"{d/1000:.1f}km"
             add(CAT_REVIEW, "update", "hold", row=row, rec=rec, fields=fields,
                 before={k: row.get(k) for k in fields},
-                reason=f"같은 시군구에 상호가 같은 곳이 새 관리번호로 있음(이전·주소 정정 가능, {d/1000:.1f}km)", dist=d)
+                reason=f"같은 시군구에 {how}가 같은 곳이 새 관리번호로 있음(이전·주소 정정 가능, {where})", dist=d)
         else:
             add(
                 CAT_REVIEW, "update", "hold", row=row, rec=rec,
@@ -319,6 +388,8 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
         fields, before, changed, enrich, skipped, kept, move = _field_changes(row, rec, opts, locked)
         stats["skipped_locked"] += len(skipped)
         stats["kept_values"] += len(kept)
+        if kept:  # 값은 적지 않는다(공개 저장소)
+            kept_rows.append({"external_id": rec["external_id"], "fields": kept})
         if how in ("rekey", "link"):
             fields["external_id"] = rec["external_id"]
             before["external_id"] = row.get("external_id")
@@ -340,6 +411,10 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
             continue
         if not fields:
             continue
+        conflict = _address_conflict(row, rec, fields, kept)
+        if conflict:
+            add(CAT_REVIEW, "update", "hold", row=row, rec=rec, fields=fields, before=before, reason=conflict, dist=move)
+            continue
         if changed:
             label = ", ".join(changed)
             if how == "rekey":
@@ -355,6 +430,14 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
                 reason=" + ".join(parts), dist=move)
 
     # ── 3) 남은 원본 → 신규 (기존 다른 출처 행과 겹치면 확인 필요) ─────
+    def far_note(rec):
+        center = norm.region_centers.get((rec.get("sido"), rec.get("sigungu")))
+        if center is None or rec.get("coord_shared"):
+            return None
+        km = distance_m(*center, rec["lat"], rec["lng"]) / 1000
+        limit = opts.far_gu_km if (rec["sigungu"] or "").endswith("구") else opts.far_sigun_km
+        return f"좌표가 {rec['sigungu']} 중심에서 {km:.0f}km 떨어짐(좌표 오류 의심)" if km > limit else None
+
     near_grid = _Grid()
     live_by_road = defaultdict(list)
     for r in live:
@@ -383,6 +466,8 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
             add(CAT_REVIEW, "insert", "hold", rec=rec, fields=fields,
                 reason=f"기존 행과 중복 의심: {r.get('source')} '{r.get('name')}'와 {d:.0f}m",
                 dist=d, extra={"duplicate_of": r.get("id")})
+        elif far_note(rec):
+            add(CAT_REVIEW, "insert", "hold", rec=rec, fields=fields, reason=f"신규지만 {far_note(rec)}")
         elif rec.get("coord_shared"):
             add(CAT_REVIEW, "insert", "hold", rec=rec, fields=fields,
                 reason="신규지만 좌표가 여러 업소와 같음(지자체 임시 좌표 의심, 지도에 엉뚱한 위치로 표시됨)")
@@ -400,13 +485,25 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
             if not rec.get("coord_shared"):
                 twins_near.add(rec["lat"], rec["lng"], (r, rec))
 
+    def renamed_at_same_road(row):
+        """같은 도로명 주소에 상호만 다른 세차장(주유소 부속 제외)이 원본에 있으면 그 상호(간판 변경일 수 있음)."""
+        for rec in wash_by_road.get(road_key(row.get("road_address")), ()):
+            if _same_road(row, rec):
+                return rec["name"]
+        return None
+
+    wash_by_road = defaultdict(list)
+    for rec in norm.records + norm.excluded_records + norm.no_coord_records:
+        if road_key(rec.get("road_address")) and rec.get("exclude_reason") != REASON_GAS_STATION:
+            wash_by_road[road_key(rec["road_address"])].append(rec)
+
     def find_twin(row):
         for r, rec in twins_road.get(road_key(row.get("road_address")), ()):
             if _same_road(row, rec) and names_similar(row.get("name"), rec["name"]):
                 return r
         key = name_key(row.get("name"))
         for r, rec in twins_name.get(key, ()) if len(key) >= 2 else ():
-            if _same_road(row, rec) is None and _same_region(row, rec):
+            if _same_road(row, rec) is None and _same_region(row, rec) or _same_lot(row, rec):
                 return r
         if row.get("lat") is not None and row.get("lng") is not None:
             for r, rec in twins_near.near(float(row["lat"]), float(row["lng"])):
@@ -432,10 +529,8 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
             continue
         twin = find_twin(row)
         if twin is not None:
-            # 관리번호가 바뀐 같은 곳이 이미 다른 행으로 들어와 있음. 폐업으로 닫으면 리뷰·즐겨찾기가 숨은 행에 남는다
             stats["gone_duplicate"] += 1
-            add(CAT_REVIEW, "close", "hold", row=row, fields={"status": "CLOSED"}, before={"status": status},
-                reason="같은 곳이 다른 관리번호로 이미 있음(폐업 아님, 중복 병합 대상)", extra={"duplicate_of": twin["id"]})
+            add_duplicate(row, twin["id"])
             continue
         gone.append(row)
     base = max(1, sum(1 for r in public_rows if r.get("external_id") and (r.get("status") or "ACTIVE") == "ACTIVE"))
@@ -476,6 +571,9 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
             stats["held_region"] += 1
             add(CAT_REVIEW, "close", "hold", row=row, fields={"status": "CLOSED"}, before={"status": "ACTIVE"},
                 reason=f"지자체 단위 누락 의심으로 폐업 보류: {note}")
+        elif months >= 1 and renamed_at_same_road(row):
+            add(CAT_REVIEW, "close", "hold", row=row, fields={"status": "CLOSED"}, before={"status": "ACTIVE"},
+                reason=f"같은 주소에 다른 상호의 세차장이 있음(간판 변경 가능): '{renamed_at_same_road(row)}'")
         elif months >= 1:
             add(CAT_CLOSED, "close", "apply", row=row, fields={"status": "CLOSED"}, before={"status": "ACTIVE"},
                 reason=f"원본에서 {months + 1}개월 연속 사라짐")
@@ -483,6 +581,14 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
             add(CAT_REVIEW, "missing", "apply", row=row, fields={"source_missing_months": 1},
                 before={"source_missing_months": months},
                 reason="이번 달 원본에서 사라짐(다음 달에도 없으면 폐업 처리). 반영 시 상태는 그대로, 누락 횟수만 기록")
+
+    closing = [a for a in actions if a["op"] == "close" and a["decision"] == "apply"]
+    close_cap = max(opts.max_close_min, int(base * opts.max_close_ratio))
+    if len(closing) > close_cap:
+        stats["held_cap"] = len(closing)
+        for a in closing:
+            a.update(category=CAT_REVIEW, decision="hold",
+                     reason=f"자동 폐업 {len(closing)}곳이 상한 {close_cap}곳을 넘어 전부 보류: {a['reason']}")
 
     counts = defaultdict(int)
     for a in actions:
@@ -500,6 +606,7 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
         "counts": dict(counts),
         "stats": dict(stats),
         "options": opts.__dict__,
+        "kept": kept_rows,
         "actions": actions,
         "seen_car_wash_ids": sorted(seen_ids),
     }

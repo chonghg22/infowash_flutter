@@ -64,7 +64,8 @@ def render_markdown(plan: dict, *, csv_name: str = "changes.csv", pending_report
         f" · 원본이 비어 있어 기존 값을 그대로 둔 칸: {stats.get('kept_values', 0)}",
         f"- 사라짐 판정: {rel.get('missing_gap') or '-'}"
         f" · 중복이라 폐업에서 뺀 곳 {stats.get('gone_duplicate', 0)}"
-        f" · 폐업 보류(간격 {stats.get('held_gap', 0)}, 지자체 단위 누락 의심 {stats.get('held_region', 0)})",
+        f" · 폐업 보류(간격 {stats.get('held_gap', 0)}, 지자체 단위 누락 의심 {stats.get('held_region', 0)},"
+        f" 자동 폐업 상한 초과 {stats.get('held_cap', 0)})",
         f"- 수집 경로: {rel.get('source') or '-'} ({rel.get('collected_at') or '-'})",
         f"- 전체 목록: `{csv_name}` (decision=hold 는 반영 안 됨. 반영하려면 plan.json 해당 항목 decision 을 apply 로)",
         "",
@@ -96,6 +97,13 @@ def render_markdown(plan: dict, *, csv_name: str = "changes.csv", pending_report
                 diffs = [f"{k}: {a['before'].get(k)!s} → {v!s}" for k, v in a["fields"].items() if k not in ("lat", "lng")]
                 detail = (detail + " — " + "; ".join(diffs)) if diffs else detail
             lines.append(f"| {a['seq']} | {a.get('sido') or ''} | {a.get('name') or ''} | {detail.replace('|', '/')} | {a['decision']} |")
+
+    if plan.get("kept"):
+        names = {"phone": "전화", "road_address": "도로명", "address": "지번", "open_hours": "운영시간",
+                 "car_wash_type": "유형", "name": "상호"}
+        lines += ["", f"## 원본이 비어 기존 값을 그대로 둔 곳 — {len(plan['kept'])}곳", "",
+                  "| 관리번호 | 칸 |", "|---|---|"]
+        lines += [f"| {k['external_id']} | {', '.join(names.get(f, f) for f in k['fields'])} |" for k in plan["kept"]]
 
     if pending_reports is not None:
         # 공개 저장소에 올라가므로 건수만 적는다(대상·시각·내용 없음)

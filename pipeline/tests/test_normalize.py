@@ -59,8 +59,9 @@ class NormalizeTest(unittest.TestCase):
         self.assertNotIn("홍길동", repr(rec))
 
     def test_bad_coords_and_no_name(self):
-        self.assertIsNone(normalize_item(item(WGS84_LAT=""))[0])
-        self.assertIsNone(normalize_item(item(WGS84_LAT="0", WGS84_LOT="0"))[0])  # 국외
+        rec, reason = normalize_item(item(WGS84_LAT=""))
+        self.assertEqual((rec["lat"], reason), (None, "좌표 없음/오류"))
+        self.assertIsNone(normalize_item(item(WGS84_LAT="0", WGS84_LOT="0"))[0]["lat"])  # 국외
         self.assertEqual(normalize_item(item(BPLC_NM="  "))[1], "상호 없음")
 
     def test_open_hours_formats(self):
