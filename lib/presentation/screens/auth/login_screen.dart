@@ -21,6 +21,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     with WidgetsBindingObserver {
   bool _isBottomSheet = false;
 
+  // 로그인 이벤트가 이어서 와도 화면을 두 번 닫지 않는다.
+  bool _handled = false;
+
   @override
   void initState() {
     super.initState();
@@ -58,9 +61,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     // 딥링크 콜백 후 signedIn / initialSession 이벤트 감지 (PKCE 플로우)
     ref.listen<AsyncValue<AuthState>>(authSessionProvider, (_, next) {
       next.whenData((authState) {
-        debugPrint('🔑 LoginScreen auth event: ${authState.event}');
+        if (_handled || authState.session == null) return;
         if (authState.event == AuthChangeEvent.signedIn ||
             authState.event == AuthChangeEvent.initialSession) {
+          _handled = true;
           if (widget.onLoginSuccess != null) {
             widget.onLoginSuccess!();
             _close();

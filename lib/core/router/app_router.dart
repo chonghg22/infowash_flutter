@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -38,16 +39,14 @@ class AppRoutes {
 class _AuthChangeNotifier extends ChangeNotifier {
   _AuthChangeNotifier() {
     _sub = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
-      debugPrint('🔐 Auth event: ${data.event}');
-      debugPrint('🔐 Session: ${data.session != null ? "exists" : "null"}');
-      debugPrint('🔐 User: ${data.session?.user?.id}');
-
       if (data.event == AuthChangeEvent.signedIn ||
           data.event == AuthChangeEvent.signedOut ||
           data.event == AuthChangeEvent.initialSession ||
           data.event == AuthChangeEvent.userUpdated) {
         notifyListeners();
       }
+    }, onError: (Object _) {
+      // 토큰 갱신·로그인 링크 실패. 세션이 끝난 경우는 signedOut 이벤트로 따로 온다.
     });
   }
 
@@ -67,7 +66,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
   return GoRouter(
     initialLocation: AppRoutes.splash,
-    debugLogDiagnostics: true,
+    debugLogDiagnostics: kDebugMode,
     refreshListenable: authNotifier,
 
     redirect: (context, state) {
@@ -75,8 +74,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final user = Supabase.instance.client.auth.currentUser;
       final isLoggedIn = user != null;
       final path = state.matchedLocation;
-
-      debugPrint('🧭 Router redirect - loggedIn: $isLoggedIn, path: $path');
 
       // /review/* 는 로그인 필요
       if (path.startsWith('/review') && !isLoggedIn) return AppRoutes.login;
