@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -203,27 +204,45 @@ void main() {
       return map;
     }
 
-    testWidgets('지도 그림이 나오면 바로 걷힌다', (tester) async {
+    testWidgets('준비만 된 지도는 아직 검으므로, 그림이 나온 뒤에 걷힌다', (tester) async {
       final map = await open(tester);
       map.ready();
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1500));
       expect(cover, findsOneWidget);
       map.loaded();
       await tester.pump();
+      expect(cover, findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 100));
       expect(cover, findsNothing);
     });
 
-    testWidgets('오프라인이라 그림이 다 오지 않아도 준비되면 걷힌다', (tester) async {
+    testWidgets('오프라인이라 그림이 오지 않아도 준비되고 2초 뒤에는 걷힌다', (tester) async {
       final map = await open(tester);
       map.ready();
-      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(seconds: 2));
       expect(cover, findsNothing);
     });
 
     testWidgets('지도가 끝내 준비되지 않아도 걷힌다', (tester) async {
       await open(tester);
-      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 5));
       expect(cover, findsNothing);
+    });
+
+    testWidgets('덮여 있는 동안에도 안내 카드와 버튼을 누를 수 있다', (tester) async {
+      await tester.runAsync(FakeBackend.start);
+      final gps = _Gps()..permission = 0;
+      await pumpApp(tester, location: home, base: home);
+      expect(cover, findsOneWidget);
+      await tester.tap(find.text('지역 고르기'));
+      await settle(tester, 4);
+      expect(find.text('어느 지역에서 찾을까요?'), findsOneWidget);
+      await tester.tapAt(const Offset(200, 20));
+      await settle(tester, 4);
+      expect(cover, findsOneWidget);
+      await tester.tap(find.byTooltip('현재 위치로 이동'));
+      await settle(tester, 4);
+      expect(gps.calls, contains('requestPermission'));
     });
   });
 
@@ -453,6 +472,42 @@ void main() {
       await settle(tester);
       expect(map.controller.cameraUpdates, before);
     });
+
+    for (final (name, zoomedIn) in [
+      ('넓힌 채 탭을 옮겼다 돌아오면 10km 그대로다', false),
+      ('넓힌 뒤 손으로 확대했으면 돌아왔을 때 내 위치부터 본다', true),
+    ]) {
+      testWidgets(name, (tester) async {
+        final backend = (await tester.runAsync(FakeBackend.start))!;
+        serve(backend, from: 10);
+        _Gps();
+        final map = FakeMap();
+        final c = await pumpApp(tester, location: home, base: home, map: map);
+        map.ready();
+        await settle(tester);
+        await tester.tap(find.text('10km까지 넓히기'));
+        await settle(tester);
+        if (zoomedIn) {
+          map.drag(37.5, 127.0);
+          await settle(tester);
+        }
+
+        c.read(appRouterProvider).go('/list');
+        await settle(tester);
+        // 새로 만들어진 지도는 기본 자리에서 시작한다.
+        map.controller.position = const NCameraPosition(
+            target: NLatLng(37.5665, 126.978), zoom: 12);
+        c.read(appRouterProvider).go(home);
+        await settle(tester);
+        map.ready();
+        await settle(tester);
+        final position = map.controller.position;
+        expect(position.target.latitude, closeTo(37.5, 1e-6));
+        expect(position.zoom, zoomedIn ? 14 : 10.2);
+        expect(find.text(zoomedIn ? '3km 안에 세차장이 없어요' : '반경 10km · 1곳'),
+            findsOneWidget);
+      });
+    }
 
     for (final (name, lat, moves) in [
       ('넓힌 범위 밖이면 그곳으로 다시 맞춘다', 37.5, 1),

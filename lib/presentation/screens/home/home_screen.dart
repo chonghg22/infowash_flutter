@@ -59,7 +59,10 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
   bool _retrying = false;
 
   /// '넓히기'로 줄여 놓은 지도. 뒤늦게 온 정확한 위치가 다시 확대하지 않게 한다.
-  bool _widened = false;
+  /// 탭을 옮기면 화면이 새로 만들어지므로 provider에 둔다.
+  bool get _widened => ref.read(mapWidenedProvider);
+  set _widened(bool value) =>
+      ref.read(mapWidenedProvider.notifier).state = value;
 
   /// GPS가 늦어 위치를 찾지 못했다는 카드
   bool _showGpsCard = false;
@@ -76,8 +79,8 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
   /// 설정에서 돌아와 확인하는 중. 아직 꺼져 있어도 같은 창을 또 띄우지 않는다.
   bool _recheckingQuietly = false;
 
-  /// 지도가 처음 그려지기 전의 검은 화면을 가리는 밝은 바탕. 지도를 끝내 못
-  /// 불러와도 [_coverTimer]가 걷는다.
+  /// 지도가 처음 그려지기 전의 검은 화면을 가리는 밝은 바탕. 지도 그림이 끝내
+  /// 오지 않아도(오프라인, 인증 실패) [_coverTimer]가 걷는다.
   bool _mapCovered = true;
   Timer? _coverTimer;
 
@@ -91,7 +94,7 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: _onReturnFromSettings);
-    _uncoverMapAfter(const Duration(seconds: 3));
+    _uncoverMapAfter(const Duration(seconds: 5));
     // 다른 탭에 있는 동안 위치 찾기가 실패했으면 돌아와서 알린다.
     final location = ref.read(locationNotifierProvider);
     if (!location.isLoading &&
@@ -369,6 +372,22 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  /// 다른 탭에 다녀와 지도가 새로 만들어졌으면 넓혀서 보던 자리로 되돌린다.
+  void _restoreWidened() {
+    if (!_widened) return;
+    final searched = ref.read(mapSearchParamsProvider);
+    if (searched == null || searched.radiusKm * 1000 < _wideRadiusM) {
+      _widened = false; // 넓힌 뒤 손으로 다시 확대했다
+      return;
+    }
+    _mapController?.updateCamera(
+      NCameraUpdate.scrollAndZoomTo(
+        target: NLatLng(searched.lat, searched.lng),
+        zoom: _wideZoom,
+      ),
+    );
+  }
+
   void _retrySearch() {
     _retrying = true;
     ref.invalidate(mapNearbyCarWashesProvider);
@@ -570,12 +589,16 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
               locationButtonEnable: false,
               consumeSymbolTapEvents: false,
             ),
-            onMapLoaded: _uncoverMap,
+            // 지도 그림이 다 나온 뒤다. 그 그림이 화면에 올라올 틈만 더 준다.
+            onMapLoaded: () =>
+                _uncoverMapAfter(const Duration(milliseconds: 100)),
             onMapReady: (controller) {
-              // 오프라인이면 onMapLoaded가 오지 않을 수 있어 조금 뒤에 걷는다.
-              _uncoverMapAfter(const Duration(milliseconds: 600));
+              // onMapReady는 지도 객체가 생겼다는 뜻일 뿐 아직 그리기 전이라 검다.
+              // 걷는 것은 onMapLoaded가 하고, 이것은 그림이 오지 않을 때의 한도다.
+              _uncoverMapAfter(const Duration(seconds: 2));
               _mapController = controller;
               _drawn = const {};
+              _restoreWidened();
               _moveToCurrentPosition();
               // 이미 위치가 있으면 즉시 초기 검색 파라미터 설정
               final location = ref.read(locationNotifierProvider);
