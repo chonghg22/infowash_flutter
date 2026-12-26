@@ -69,11 +69,13 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
 
     if (error == null) {
       // 이 기기에만 있는 데이터도 안내한 대로 지운다. 실패해도 계정은 이미 지워졌다.
-      try {
-        await blocks.clear();
-        await favorites.clearAll();
-      } catch (e) {
-        debugPrint('기기 데이터 정리 실패: $e');
+      // 하나가 실패해도 나머지는 지운다.
+      for (final clear in [blocks.clear, favorites.clearAll]) {
+        try {
+          await clear();
+        } catch (e) {
+          debugPrint('기기 데이터 정리 실패: $e');
+        }
       }
       router.go(AppRoutes.home);
       messenger.showSnackBar(
