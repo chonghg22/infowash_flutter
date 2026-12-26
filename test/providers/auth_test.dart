@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -68,6 +70,26 @@ void main() {
     final nickname = await c.read(userNicknameProvider.future);
     expect(nickname, isNotNull);
     expect(nickname, inserted);
+    expect(
+      backend.to('/user_profile').where((r) => r.method == 'POST'),
+      hasLength(1),
+    );
+  });
+
+  test('지도 화면이 없을 때 로그인해도 프로필이 만들어진다', () async {
+    final backend = await FakeBackend.start();
+    backend.on('/user_profile', (req) => jsonResponse(
+        req.method == 'POST' ? null : [],
+        status: req.method == 'POST' ? 201 : 200));
+    final c = makeContainer();
+    // 홈 화면이 한 번 떴다가 다른 탭으로 옮겨 사라진 상황
+    c.listen(profileInitProvider, (_, __) {}).close();
+    await settle();
+    expect(backend.to('/user_profile'), isEmpty);
+
+    await Supabase.instance.client.auth
+        .recoverSession(jsonEncode(FakeBackend.sessionJson()));
+    await settle();
     expect(
       backend.to('/user_profile').where((r) => r.method == 'POST'),
       hasLength(1),
