@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../data/models/car_wash.dart';
 import '../../../providers/favorite_provider.dart';
 
 class FavoriteScreen extends ConsumerWidget {
@@ -17,7 +18,9 @@ class FavoriteScreen extends ConsumerWidget {
       appBar: AppBar(title: const Text('즐겨찾기')),
       body: favoritesAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('오류: $e')),
+        error: (_, __) => const Center(
+          child: Text('즐겨찾기를 불러오지 못했어요'),
+        ),
         data: (favorites) {
           if (favorites.isEmpty) {
             return const Center(
@@ -98,7 +101,9 @@ class FavoriteScreen extends ConsumerWidget {
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     subtitle: Text(
-                      cw.roadAddress ?? cw.address,
+                      cw.isListed
+                          ? cw.roadAddress ?? cw.address
+                          : '목록에서 제외된 곳 · ${cw.roadAddress ?? cw.address}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(

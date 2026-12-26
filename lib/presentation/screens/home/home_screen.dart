@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,18 +16,31 @@ import '../../../providers/location_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../auth/login_screen.dart';
 import '../../widgets/data_release_badge.dart';
+import 'home_map.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+  ConsumerState<HomeScreen> createState() => HomeScreenState();
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
+class HomeScreenState extends ConsumerState<HomeScreen> {
   NaverMapController? _mapController;
   CarWash? _selectedCarWash;
-  bool _cameraMoved = false;
+
+  /// 손으로 지도를 옮겼는지. 옮긴 뒤에는 늦게 온 위치로 화면을 끌고 가지 않는다.
+  bool _userMovedMap = false;
+
+  /// 마지막으로 카메라를 맞춘 내 위치
+  Position? _centeredOn;
+
+  /// 지금 지도에 그려 둔 세차장
+  Set<CarWash> _drawn = const {};
+
+  /// '재시도'를 눌렀으면 또 실패했을 때도 알린다.
+  bool _retrying = false;
+
   Timer? _debounceTimer;
 
   @override
@@ -49,6 +63,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final controller = _mapController;
     if (controller == null) return;
 
+    // 거리는 지도 중심에 따라 매번 달라지므로 빼고 비교한다.
+    final next = {for (final cw in carWashes) cw.copyWith(distanceM: null)};
+    if (setEquals(next, _drawn)) return;
+    _drawn = next;
+
     controller.clearOverlays();
     final markers = carWashes.map((cw) {
       final marker = NMarker(
@@ -61,27 +80,49 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           haloColor: Colors.white,
         ),
       );
-      marker.setOnTapListener((_) {
-        setState(() => _selectedCarWash = cw);
-      });
+      marker.setOnTapListener((_) => selectCarWash(cw));
       return marker;
     }).toSet();
 
     controller.addOverlayAll(markers);
   }
 
-  // ── 현재 위치로 카메라 이동 ────────────────────────────────────────────────
-  Future<void> _moveToCurrentPosition() async {
-    final position = ref.read(locationNotifierProvider).valueOrNull;
-    if (position == null || _mapController == null) return;
+  /// 마커를 눌러 카드를 띄운다. (마커 누름은 네이티브 지도에서 오므로 테스트에서 직접 부른다)
+  @visibleForTesting
+  void selectCarWash(CarWash carWash) {
+    if (mounted) setState(() => _selectedCarWash = carWash);
+  }
 
-    await _mapController!.updateCamera(
+  // ── 현재 위치로 카메라 이동 ────────────────────────────────────────────────
+  void _moveToCurrentPosition() {
+    final position = ref.read(locationNotifierProvider).valueOrNull;
+    final controller = _mapController;
+    if (position == null || controller == null || _userMovedMap) return;
+
+    // 처음에는 마지막으로 알려진 위치가 오고 정확한 위치가 뒤따른다.
+    // 거의 같은 자리면 다시 움직이지 않는다.
+    final last = _centeredOn;
+    if (last != null &&
+        Geolocator.distanceBetween(last.latitude, last.longitude,
+                position.latitude, position.longitude) <
+            100) {
+      return;
+    }
+    _centeredOn = position;
+    controller.updateCamera(
       NCameraUpdate.scrollAndZoomTo(
         target: NLatLng(position.latitude, position.longitude),
         zoom: 14,
       ),
     );
-    _cameraMoved = true;
+  }
+
+  /// 현재 위치 버튼: 지도를 옮겨 둔 상태여도 내 위치로 돌아온다.
+  Future<void> _goToMyLocation() async {
+    _userMovedMap = false;
+    _centeredOn = null;
+    await ref.read(locationNotifierProvider.notifier).refresh();
+    if (mounted) _moveToCurrentPosition();
   }
 
   // ── 카메라 이동 완료 → debounce 후 재검색 ─────────────────────────────────
@@ -93,6 +134,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _debounceTimer = Timer(const Duration(milliseconds: 300), () async {
       if (!mounted) return;
       final cameraPos = await controller.getCameraPosition();
+      if (!mounted) return;
       final target = cameraPos.target;
       final radius = _radiusFromZoom(cameraPos.zoom);
 
@@ -114,19 +156,55 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  // ── 위치 권한 거부 다이얼로그 ──────────────────────────────────────────────
-  void _showPermissionDialog({bool isPermanent = false}) {
+  /// 위치를 얻지 못했고 아직 검색한 적이 없으면 지금 보이는 곳을 검색한다.
+  void _searchHereIfIdle() {
+    if (ref.read(mapSearchParamsProvider) == null) _onCameraIdle();
+  }
+
+  // ── 위치를 얻지 못했을 때 안내 ─────────────────────────────────────────────
+  void _showLocationProblem(LocationProblem problem) {
     if (!mounted) return;
-    showDialog(
+    void retry() => ref.read(locationNotifierProvider.notifier).refresh();
+
+    // 권한도 서비스도 정상인데 GPS가 늦은 경우: 창으로 막지 않고 짧게 알린다.
+    if (problem == LocationProblem.unavailable) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text('현재 위치를 찾지 못했어요'),
+        action: SnackBarAction(label: '다시 시도', onPressed: retry),
+      ));
+      return;
+    }
+
+    final (title, message, label, action) = switch (problem) {
+      LocationProblem.serviceOff => (
+          '위치 서비스 꺼짐',
+          '휴대전화의 위치 서비스가 꺼져 있습니다.\n설정에서 위치를 켜주세요.',
+          '설정으로 이동',
+          () {
+            Geolocator.openLocationSettings();
+          },
+        ),
+      LocationProblem.deniedForever => (
+          '위치 권한 필요',
+          '위치 권한이 영구적으로 거부되었습니다.\n설정 앱에서 위치 권한을 허용해주세요.',
+          '설정으로 이동',
+          () {
+            Geolocator.openAppSettings();
+          },
+        ),
+      _ => (
+          '위치 권한 필요',
+          '주변 세차장을 찾으려면 위치 권한이 필요합니다.',
+          '다시 시도',
+          retry,
+        ),
+    };
+    showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('위치 권한 필요'),
-        content: Text(
-          isPermanent
-              ? '위치 권한이 영구적으로 거부되었습니다.\n설정 앱에서 위치 권한을 허용해주세요.'
-              : '주변 세차장을 찾으려면 위치 권한이 필요합니다.',
-        ),
+        title: Text(title),
+        content: Text(message),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -135,13 +213,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ElevatedButton(
             onPressed: () {
               Navigator.pop(ctx);
-              if (isPermanent) {
-                Geolocator.openAppSettings();
-              } else {
-                ref.read(locationNotifierProvider.notifier).refresh();
-              }
+              action();
             },
-            child: Text(isPermanent ? '설정으로 이동' : '다시 시도'),
+            child: Text(label),
           ),
         ],
       ),
@@ -155,11 +229,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     // 위치 상태 감지
     ref.listen(locationNotifierProvider, (prev, next) {
+      if (next.isLoading) return;
       if (next.hasError) {
-        final notifier = ref.read(locationNotifierProvider.notifier);
-        _showPermissionDialog(isPermanent: notifier.isDeniedForever);
-      } else if (next.hasValue && next.value != null) {
-        if (!_cameraMoved) _moveToCurrentPosition();
+        _showLocationProblem(LocationFailure.of(next.error));
+        _searchHereIfIdle();
+      } else if (next.value != null) {
+        _moveToCurrentPosition();
         _initSearchParams(next.value!);
       }
     });
@@ -167,13 +242,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     // 검색 결과로 마커 갱신 + 에러 스낵바
     ref.listen(mapNearbyCarWashesProvider, (prev, next) {
       next.whenData(_updateMarkers);
-      if (next.hasError && !(prev?.hasError ?? false)) {
+      if (next.isLoading) return;
+      final notify = next.hasError && (_retrying || !(prev?.hasError ?? false));
+      _retrying = false;
+      if (notify) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: const Text('주변 세차장을 불러오지 못했어요'),
             action: SnackBarAction(
               label: '재시도',
-              onPressed: () => ref.invalidate(mapNearbyCarWashesProvider),
+              onPressed: () {
+                _retrying = true;
+                ref.invalidate(mapNearbyCarWashesProvider);
+              },
             ),
           ),
         );
@@ -183,14 +264,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final nearbyAsync = ref.watch(mapNearbyCarWashesProvider);
     final isSearching = nearbyAsync.isLoading;
     final selectedCarWash = _selectedCarWash;
+    final here = ref.watch(
+      locationNotifierProvider.select((v) => v.valueOrNull),
+    );
     final bottomOffset = selectedCarWash != null ? 250.0 : 100.0;
 
     return Scaffold(
       body: Stack(
         children: [
           // ── 네이버 지도 ────────────────────────────────────────────────────
-          NaverMap(
-            options: NaverMapViewOptions(
+          ref.watch(homeMapBuilderProvider)(
+            options: const NaverMapViewOptions(
               initialCameraPosition: NCameraPosition(
                 target: NLatLng(
                   AppConstants.defaultLatitude,
@@ -203,14 +287,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             onMapReady: (controller) {
               _mapController = controller;
+              _drawn = const {};
               _moveToCurrentPosition();
               // 이미 위치가 있으면 즉시 초기 검색 파라미터 설정
-              final pos = ref.read(locationNotifierProvider).valueOrNull;
-              if (pos != null) _initSearchParams(pos);
+              final location = ref.read(locationNotifierProvider);
+              final pos = location.valueOrNull;
+              if (pos != null) {
+                _initSearchParams(pos);
+              } else if (location.hasError) {
+                _searchHereIfIdle();
+              }
               nearbyAsync.whenData(_updateMarkers);
             },
+            onCameraChange: (reason, _) {
+              if (reason == NCameraUpdateReason.gesture) _userMovedMap = true;
+            },
             onCameraIdle: _onCameraIdle,
-            onMapTapped: (_, __) {
+            onMapTapped: () {
               if (_selectedCarWash != null) {
                 setState(() => _selectedCarWash = null);
               }
@@ -224,36 +317,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: GestureDetector(
-                      onTap: () => context.push('/list'),
-                      child: Container(
-                        height: 48,
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: 16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(24),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withAlpha(25),
-                              blurRadius: 10,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.search,
-                                color: AppTheme.primary, size: 20),
-                            SizedBox(width: 8),
-                            Text(
-                              '세차장 검색',
-                              style: TextStyle(
-                                color: AppTheme.textSecondary,
-                                fontSize: 15,
+                    child: Semantics(
+                      button: true,
+                      child: GestureDetector(
+                        onTap: () => context.push('/list'),
+                        child: Container(
+                          height: 48,
+                          padding:
+                              const EdgeInsets.symmetric(horizontal: 16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(24),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withAlpha(25),
+                                blurRadius: 10,
+                                offset: const Offset(0, 2),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
+                          child: const Row(
+                            children: [
+                              Icon(Icons.search,
+                                  color: AppTheme.primary, size: 20),
+                              SizedBox(width: 8),
+                              Text(
+                                '세차장 검색',
+                                style: TextStyle(
+                                  color: AppTheme.textSecondary,
+                                  fontSize: 15,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -303,7 +399,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ],
                   ),
                   child: Text(
-                    '주변 ${list.length}개',
+                    list.length >= mapResultLimit
+                        ? '주변 ${list.length}개 이상'
+                        : '주변 ${list.length}개',
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 12,
@@ -337,13 +435,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               backgroundColor: Colors.white,
               foregroundColor: AppTheme.primary,
               elevation: 4,
-              onPressed: () async {
-                await ref
-                    .read(locationNotifierProvider.notifier)
-                    .refresh();
-                _cameraMoved = false;
-                await _moveToCurrentPosition();
-              },
+              tooltip: '현재 위치로 이동',
+              onPressed: _goToMyLocation,
               child: const Icon(Icons.my_location, size: 20),
             ),
           ),
@@ -374,6 +467,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     controller: scrollController,
                     child: _MiniCarWashCard(
                       carWash: selectedCarWash,
+                      // 서버가 준 거리는 지도 중심에서 잰 값이라 쓰지 않는다.
+                      distanceM: here == null
+                          ? null
+                          : Geolocator.distanceBetween(
+                              here.latitude,
+                              here.longitude,
+                              selectedCarWash.lat,
+                              selectedCarWash.lng,
+                            ),
                       onTap: () =>
                           context.push('/detail/${selectedCarWash.id}'),
                       onClose: () =>
@@ -393,11 +495,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 class _MiniCarWashCard extends StatelessWidget {
   const _MiniCarWashCard({
     required this.carWash,
+    required this.distanceM,
     required this.onTap,
     required this.onClose,
   });
 
   final CarWash carWash;
+
+  /// 내 위치에서의 거리. 위치를 모르면 null
+  final double? distanceM;
   final VoidCallback onTap;
   final VoidCallback onClose;
 
@@ -476,7 +582,7 @@ class _MiniCarWashCard extends StatelessWidget {
                       const SizedBox(height: 6),
                       Row(
                         children: [
-                          if (carWash.distanceM != null) ...[
+                          if (distanceM != null) ...[
                             const Icon(
                               Icons.place,
                               size: 13,
@@ -484,7 +590,7 @@ class _MiniCarWashCard extends StatelessWidget {
                             ),
                             const SizedBox(width: 2),
                             Text(
-                              _formatDistance(carWash.distanceM!),
+                              _formatDistance(distanceM!),
                               style: const TextStyle(
                                 fontSize: 12,
                                 color: AppTheme.primary,
@@ -504,9 +610,8 @@ class _MiniCarWashCard extends StatelessWidget {
                 IconButton(
                   icon: const Icon(Icons.close, size: 18),
                   color: AppTheme.textSecondary,
+                  tooltip: '닫기',
                   onPressed: onClose,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
                 ),
               ],
             ),
@@ -549,6 +654,7 @@ class _AuthButton extends ConsumerWidget {
       ),
       child: IconButton(
         padding: EdgeInsets.zero,
+        tooltip: isSignedIn ? '내 계정' : '로그인',
         icon: Icon(
           isSignedIn ? Icons.person : Icons.login,
           color: AppTheme.primary,
@@ -556,27 +662,33 @@ class _AuthButton extends ConsumerWidget {
         ),
         onPressed: () {
           if (isSignedIn) {
-            final nickname =
-                ref.read(userNicknameProvider).valueOrNull ?? '사용자';
-            showDialog(
+            // 앞서 읽지 못했으면 다시 읽는다.
+            if (ref.read(userNicknameProvider).hasError) {
+              ref.invalidate(userNicknameProvider);
+            }
+            showDialog<void>(
               context: context,
               builder: (ctx) => AlertDialog(
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16)),
-                title: Text('$nickname님 안녕하세요!'),
+                title: Consumer(
+                  builder: (_, ref, __) => Text(
+                    '${ref.watch(userNicknameProvider).valueOrNull ?? '사용자'}님 안녕하세요!',
+                  ),
+                ),
                 content: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text('로그아웃 하시겠습니까?'),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 4),
                     InkWell(
                       onTap: () {
                         Navigator.pop(ctx);
                         context.push(AppRoutes.accountDelete);
                       },
                       child: const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 4),
+                        padding: EdgeInsets.symmetric(vertical: 15),
                         child: Text(
                           '계정 삭제',
                           style: TextStyle(

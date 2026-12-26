@@ -41,4 +41,14 @@ void main() {
       expect(got.map((r) => r['id']).toSet(), hasLength(2599));
     },
   );
+
+  test('마지막 페이지가 짧으면 빈 페이지를 더 묻지 않는다', () async {
+    var calls = 0;
+    final all = rows(2077);
+    await CarWashRepository.readAllPages((from, to) async {
+      calls++;
+      return all.skip(from).take(1000).toList();
+    });
+    expect(calls, 3);
+  });
 }

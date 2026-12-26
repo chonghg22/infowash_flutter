@@ -16,8 +16,10 @@ final authSessionProvider = StreamProvider<AuthState>((ref) {
 
 // ── 현재 User ─────────────────────────────────────────────────────────────────
 final currentUserProvider = Provider<User?>((ref) {
-  final authState = ref.watch(authSessionProvider);
-  return authState.valueOrNull?.session?.user;
+  // 스트림은 바뀐 때를 아는 데만 쓴다. 토큰 갱신이 네트워크 때문에 실패하면 스트림에
+  // 오류만 남는데, 그때도 세션은 살아 있으므로 실제 값은 클라이언트에서 읽는다.
+  ref.watch(authSessionProvider);
+  return ref.watch(supabaseClientProvider).auth.currentUser;
 });
 
 // ── 로그인 여부 ───────────────────────────────────────────────────────────────
@@ -26,63 +28,50 @@ final isSignedInProvider = Provider<bool>((ref) {
 });
 
 // ── 사용자 닉네임 ─────────────────────────────────────────────────────────────
+/// 프로필의 닉네임. 처음 로그인한 사용자는 여기서 프로필을 만든다.
 final userNicknameProvider = FutureProvider<String?>((ref) async {
-  final user = ref.watch(currentUserProvider);
-  if (user == null) return null;
+  final userId = ref.watch(currentUserProvider.select((u) => u?.id));
+  if (userId == null) return null;
+  return _ensureUserProfile(ref.watch(supabaseClientProvider), userId);
+});
 
-  try {
-    final data = await Supabase.instance.client
+// ── 프로필 자동 생성 ──────────────────────────────────────────────────────────
+/// 홈 화면이 살아 있는 동안 로그인하면 [userNicknameProvider]가 바로 돌아
+/// 프로필이 만들어지게 한다.
+final profileInitProvider = Provider<void>((ref) {
+  ref.listen(
+    userNicknameProvider,
+    (_, next) {
+      if (next.hasError) debugPrint('프로필 확인 실패: ${next.error}');
+    },
+    fireImmediately: true,
+  );
+});
+
+Future<String> _ensureUserProfile(SupabaseClient client, String userId) async {
+  Future<String?> read() async {
+    final row = await client
         .schema('infowash')
         .from('user_profile')
         .select('nickname')
-        .eq('id', user.id)
-        .maybeSingle();
-    return data?['nickname'] as String?;
-  } catch (_) {
-    return null;
-  }
-});
-
-// ── 프로필 자동 생성 (로그인 시 신규 유저 닉네임 생성) ────────────────────────
-final profileInitProvider = Provider<void>((ref) {
-  ref.listen<AsyncValue<AuthState>>(authSessionProvider, (_, next) {
-    next.whenData((authState) {
-      debugPrint('👤 profileInitProvider event: ${authState.event}');
-      // signedIn + initialSession 모두 처리 (PKCE 콜백 시 initialSession 발생 가능)
-      if (authState.event == AuthChangeEvent.signedIn ||
-          authState.event == AuthChangeEvent.initialSession) {
-        final user = authState.session?.user;
-        if (user != null) _ensureUserProfile(user.id);
-      }
-    });
-  });
-});
-
-Future<void> _ensureUserProfile(String userId) async {
-  try {
-    final client = Supabase.instance.client;
-    debugPrint('👤 _ensureUserProfile: userId=$userId');
-
-    final existing = await client
-        .schema('infowash')
-        .from('user_profile')
-        .select('id')
         .eq('id', userId)
         .maybeSingle();
+    return row?['nickname'] as String?;
+  }
 
-    debugPrint('👤 기존 프로필: $existing');
-
-    if (existing == null) {
-      final nickname = generateNickname();
-      debugPrint('👤 생성된 닉네임: $nickname');
-      await client.schema('infowash').from('user_profile').insert({
-        'id': userId,
-        'nickname': nickname,
-      });
-      debugPrint('👤 닉네임 저장 완료: $nickname');
-    }
-  } catch (e) {
-    debugPrint('👤 닉네임 생성 에러: $e');
+  final existing = await read();
+  if (existing != null) return existing;
+  final nickname = generateNickname();
+  try {
+    await client.schema('infowash').from('user_profile').insert({
+      'id': userId,
+      'nickname': nickname,
+    });
+    return nickname;
+  } on PostgrestException catch (e) {
+    // 다른 기기에서 먼저 만든 경우
+    if (e.code == '23505') return await read() ?? nickname;
+    rethrow;
   }
 }
 
@@ -99,7 +88,7 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
     try {
       // redirectTo: Supabase가 카카오 인증 처리 완료 후 앱으로 돌아올 딥링크
       // (카카오 → Supabase 콜백은 Supabase가 자동 처리, 별개의 URL)
-      await Supabase.instance.client.auth.signInWithOAuth(
+      final opened = await Supabase.instance.client.auth.signInWithOAuth(
         OAuthProvider.kakao,
         redirectTo: 'io.supabase.infowash://login-callback',
         authScreenLaunchMode: LaunchMode.externalApplication,
@@ -107,6 +96,7 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
           'scope': '', // 빈 스코프로 기본 스코프 요청 방지 (KOE205 해결)
         },
       );
+      if (!opened) throw Exception('로그인 창을 열지 못했습니다.');
       // 브라우저가 열리고 즉시 반환됨 — 실제 로그인 완료는 authSessionProvider가 감지
       // 상태를 즉시 리셋하지 않고 loading 유지 (LoginScreen이 resume 시 리셋)
     } catch (e, st) {
@@ -155,10 +145,12 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
     state = const AsyncValue.loading();
     try {
       await Supabase.instance.client.auth.signOut();
-      state = const AsyncValue.data(null);
-    } catch (e, st) {
-      state = AsyncValue.error(e, st);
+    } catch (e) {
+      // 이 기기의 세션은 서버 응답과 관계없이 먼저 지워진다. 오류 상태로 두면
+      // 다음 로그인 화면에 '로그인 중 오류'가 뜬다.
+      debugPrint('서버 로그아웃 실패(기기에서는 로그아웃됨): $e');
     }
+    state = const AsyncValue.data(null);
   }
 }
 
