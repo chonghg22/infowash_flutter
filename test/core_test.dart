@@ -6,7 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:infowash/core/network/timeout_client.dart';
 import 'package:infowash/core/utils/error_message.dart';
-import 'package:infowash/presentation/screens/review/review_screen.dart';
+import 'package:infowash/core/utils/image_format.dart';
+import 'package:infowash/core/utils/submission_id.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
@@ -70,10 +71,22 @@ void main() {
     }
   });
 
-  test('사진 형식은 확장자를 따른다', () {
-    expect(imageContentType('png'), 'image/png');
-    expect(imageContentType('webp'), 'image/webp');
-    expect(imageContentType('jpg'), 'image/jpeg');
-    expect(imageContentType(''), 'image/jpeg');
+  test('사진 형식은 이름이 아니라 내용으로 가린다', () {
+    expect(ImageFormat.of([0xFF, 0xD8, 0xFF, 0xE0]), ImageFormat.jpeg);
+    expect(
+      ImageFormat.of([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0]),
+      ImageFormat.png,
+    );
+    // HEIC(....ftypheic), 빈 파일, 잘린 파일
+    expect(ImageFormat.of([0, 0, 0, 24, ...'ftypheic'.codeUnits]), isNull);
+    expect(ImageFormat.of([]), isNull);
+    expect(ImageFormat.of([0xFF, 0xD8]), isNull);
+  });
+
+  test('같은 내용은 같은 id, 고친 내용은 새 id를 쓴다', () {
+    final id = SubmissionId();
+    final first = id.forContent(['좋아요', 5]);
+    expect(id.forContent(['좋아요', 5]), first);
+    expect(id.forContent(['좋아요', 4]), isNot(first));
   });
 }

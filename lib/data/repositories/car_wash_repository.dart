@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/car_wash.dart';
 import '../models/review.dart';
+import 'review_repository.dart' show isAlreadySaved;
 
 class CarWashRepository {
   CarWashRepository(this._client);
@@ -204,21 +205,27 @@ class CarWashRepository {
     }
   }
 
-  /// 정보 수정 제안 (신고/제보)
+  /// 정보 수정 제안 (신고/제보). 같은 [id]로 이미 저장돼 있으면 성공으로 본다.
   Future<void> reportCorrection({
+    required String id,
     required String carWashId,
     String? userId, // 비로그인 시 null
     required String content,
   }) async {
-    await _client.schema(_schema).from('report').insert({
-      'car_wash_id': carWashId,
-      'user_id': userId,
-      'type': 'UPDATE',
-      'data': {
-        'content': content,
-        'report_type': 'correction',
-      },
-      'status': 'PENDING',
-    });
+    try {
+      await _client.schema(_schema).from('report').insert({
+        'id': id,
+        'car_wash_id': carWashId,
+        'user_id': userId,
+        'type': 'UPDATE',
+        'data': {
+          'content': content,
+          'report_type': 'correction',
+        },
+        'status': 'PENDING',
+      });
+    } on PostgrestException catch (e) {
+      if (!isAlreadySaved(e)) rethrow;
+    }
   }
 }

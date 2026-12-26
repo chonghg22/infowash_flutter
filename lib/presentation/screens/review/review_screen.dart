@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -8,21 +8,23 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/error_message.dart';
+import '../../../core/utils/image_format.dart';
+import '../../../core/utils/submission_id.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/detail_provider.dart';
 import '../../../data/repositories/review_repository.dart';
 import '../../widgets/rating_bar.dart';
 
-/// 사진 확장자에 맞는 MIME 형식. 모르는 확장자는 JPEG로 본다.
-@visibleForTesting
-String imageContentType(String extension) => switch (extension) {
-      'png' => 'image/png',
-      'webp' => 'image/webp',
-      'gif' => 'image/gif',
-      'heic' => 'image/heic',
-      'heif' => 'image/heif',
-      _ => 'image/jpeg',
-    };
+/// 고른 사진 한 장.
+///
+/// 선택기가 준 파일은 이름이 같은 사진을 다시 고르면 덮어써지므로, 고른 직후에 읽은
+/// 내용을 들고 있는다. 올린 주소도 사진마다 기억해 다시 등록할 때 또 올리지 않는다.
+class _Photo {
+  _Photo(this.bytes, this.format);
+  final Uint8List bytes;
+  final ImageFormat format;
+  String? uploadedUrl;
+}
 
 class ReviewScreen extends ConsumerStatefulWidget {
   const ReviewScreen({super.key, required this.carWashId});
@@ -39,7 +41,19 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   int _scorePrice = 0;
   final _contentController = TextEditingController();
   bool _isSubmitting = false;
-  final List<XFile> _selectedImages = [];
+  final List<_Photo> _photos = [];
+  final _submissionId = SubmissionId();
+
+  @override
+  void initState() {
+    super.initState();
+    // 로그인 직후 프로필을 만들지 못했으면 등록하기 전에 다시 시도해 둔다.
+    if (ref.read(userNicknameProvider).hasError) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ref.invalidate(userNicknameProvider);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -47,15 +61,20 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     super.dispose();
   }
 
+  static const _maxPhotos = 2;
+
+  void _notify(String message) => ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(message)));
+
   // ── 이미지 선택 ────────────────────────────────────────────────────────────
   Future<void> _pickImages() async {
-    if (_selectedImages.length >= 2) return;
+    if (_photos.length >= _maxPhotos) return;
 
     // 시스템 사진 선택기는 고른 사진만 앱에 넘기므로 사진 권한이 필요 없다.
     final List<XFile> picked;
     try {
       picked = await ImagePicker().pickMultiImage(
-        limit: 2,
+        limit: _maxPhotos,
         maxWidth: 1600,
         maxHeight: 1600,
         imageQuality: 85,
@@ -65,56 +84,73 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       debugPrint('사진 선택 실패: $e');
       return;
     }
-    if (!mounted) return;
-    if (picked.isNotEmpty) {
-      final combined = [..._selectedImages, ...picked];
-      if (combined.length > 2) {
-        setState(() {
-          _selectedImages
-            ..clear()
-            ..addAll(combined.take(2));
-        });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('이미지는 최대 2장까지 첨부 가능해요')),
-          );
+
+    // 선택기는 이름이 같은 사진을 한 파일에 겹쳐 저장한다. 한 번에 골랐으면 앞 사진은
+    // 이미 사라졌으므로 같은 사진을 두 번 넣지 않고 알린다.
+    final paths = {for (final file in picked) file.path};
+    final photos = <_Photo>[];
+    var unsupported = false;
+    for (final path in paths) {
+      try {
+        final bytes = await XFile(path).readAsBytes();
+        final format = ImageFormat.of(bytes);
+        if (format == null) {
+          unsupported = true;
+        } else {
+          photos.add(_Photo(bytes, format));
         }
-      } else {
-        setState(() => _selectedImages.addAll(picked));
+      } catch (e) {
+        debugPrint('사진 읽기 실패: $e');
+        unsupported = true;
       }
+    }
+    if (!mounted || picked.isEmpty) return;
+
+    final room = _maxPhotos - _photos.length;
+    setState(() => _photos.addAll(photos.take(room)));
+    if (unsupported) {
+      _notify('이 사진은 첨부할 수 없어요. JPG나 PNG 사진을 골라 주세요.');
+    } else if (paths.length < picked.length) {
+      _notify('이름이 같은 사진은 한 장만 담겼어요. 다른 한 장은 따로 추가해 주세요.');
+    } else if (photos.length > room) {
+      _notify('이미지는 최대 2장까지 첨부 가능해요');
     }
   }
 
-  /// 이미 올린 사진(경로 → 주소). 등록에 실패해 다시 눌러도 또 올리지 않는다.
-  final Map<String, String> _uploaded = {};
-
   // ── Supabase Storage 업로드 ────────────────────────────────────────────────
   Future<List<String>> _uploadImages() async {
-    final client = ref.read(supabaseClientProvider);
+    final bucket =
+        ref.read(supabaseClientProvider).storage.from('review-images');
     final urls = <String>[];
-
-    for (final image in _selectedImages) {
-      final done = _uploaded[image.path];
-      if (done != null) {
-        urls.add(done);
-        continue;
+    // 올리는 동안 사진을 빼도 지금 보내는 목록은 바뀌지 않게 복사해 쓴다.
+    for (final photo in [..._photos]) {
+      var url = photo.uploadedUrl;
+      if (url == null) {
+        final path = '${widget.carWashId}/'
+            '${DateTime.now().microsecondsSinceEpoch}.${photo.format.extension}';
+        await bucket.uploadBinary(
+          path,
+          photo.bytes,
+          fileOptions: FileOptions(contentType: photo.format.contentType),
+        );
+        url = photo.uploadedUrl = bucket.getPublicUrl(path);
       }
-      final bytes = await image.readAsBytes();
-      final ext = image.name.split('.').last.toLowerCase();
-      final fileName = '${DateTime.now().microsecondsSinceEpoch}.$ext';
-      final path = '${widget.carWashId}/$fileName';
-
-      await client.storage
-          .from('review-images')
-          .uploadBinary(path, bytes,
-              fileOptions: FileOptions(contentType: imageContentType(ext)));
-
-      final url =
-          client.storage.from('review-images').getPublicUrl(path);
-      _uploaded[image.path] = url;
       urls.add(url);
     }
     return urls;
+  }
+
+  /// 리뷰에 함께 저장할 닉네임. 프로필이 아직 없으면 여기서 다시 만든다.
+  Future<String> _nickname() async {
+    if (ref.read(userNicknameProvider).hasError) {
+      ref.invalidate(userNicknameProvider);
+    }
+    try {
+      final nickname = await ref.read(userNicknameProvider.future);
+      return nickname ?? '익명';
+    } catch (_) {
+      return '익명';
+    }
   }
 
   // ── 제출 ──────────────────────────────────────────────────────────────────
@@ -144,17 +180,27 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     setState(() => _isSubmitting = true);
     try {
       // 이미지 업로드
-      final imageUrls =
-          _selectedImages.isNotEmpty ? await _uploadImages() : <String>[];
+      final imageUrls = await _uploadImages();
+      final nickname = await _nickname();
+      if (!mounted) return;
+      final content = _contentController.text.trim();
 
       final repo = ReviewRepository(ref.read(supabaseClientProvider));
       await repo.create(
+        id: _submissionId.forContent([
+          _scoreClean,
+          _scoreFacility,
+          _scorePrice,
+          content,
+          imageUrls,
+        ]),
         carWashId: widget.carWashId,
         userId: user.id,
+        nickname: nickname,
         scoreClean: _scoreClean,
         scoreFacility: _scoreFacility,
         scorePrice: _scorePrice,
-        content: _contentController.text.trim(),
+        content: content,
         imageUrls: imageUrls,
       );
       if (mounted) {
@@ -235,13 +281,13 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 scrollDirection: Axis.horizontal,
                 children: [
                   // 선택된 이미지 미리보기
-                  ..._selectedImages.map((img) => _ImagePreview(
-                        image: img,
+                  ..._photos.map((photo) => _ImagePreview(
+                        bytes: photo.bytes,
                         onRemove: () =>
-                            setState(() => _selectedImages.remove(img)),
+                            setState(() => _photos.remove(photo)),
                       )),
                   // 추가 버튼 (최대 2장)
-                  if (_selectedImages.length < 2)
+                  if (_photos.length < _maxPhotos)
                     Semantics(
                       button: true,
                       child: GestureDetector(
@@ -335,9 +381,9 @@ class _ScoreRow extends StatelessWidget {
 
 // ── 이미지 미리보기 위젯 ──────────────────────────────────────────────────────
 class _ImagePreview extends StatelessWidget {
-  const _ImagePreview({required this.image, required this.onRemove});
+  const _ImagePreview({required this.bytes, required this.onRemove});
 
-  final XFile image;
+  final Uint8List bytes;
   final VoidCallback onRemove;
 
   @override
@@ -351,7 +397,7 @@ class _ImagePreview extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
             image: DecorationImage(
-              image: FileImage(File(image.path)),
+              image: ResizeImage(MemoryImage(bytes), width: 240),
               fit: BoxFit.cover,
             ),
           ),

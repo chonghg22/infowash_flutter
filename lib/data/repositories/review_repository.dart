@@ -2,6 +2,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/review.dart';
 
+/// 앞선 요청이 이미 저장돼 같은 id를 다시 넣지 못한 경우인지.
+/// 다른 중복 제한에 걸린 것과 섞이지 않게 기본 키인지까지 본다.
+bool isAlreadySaved(PostgrestException e) =>
+    e.code == '23505' && e.message.contains('_pkey');
+
 class ReviewRepository {
   ReviewRepository(this._client);
 
@@ -29,47 +34,33 @@ class ReviewRepository {
         .toList();
   }
 
-  /// 리뷰 작성 — 작성자 닉네임 자동 조회 후 포함
-  Future<Review> create({
+  /// 리뷰 작성. 같은 [id]로 이미 저장돼 있으면 새로 만들지 않고 성공으로 본다.
+  Future<void> create({
+    required String id,
     required String carWashId,
     required String userId,
+    required String nickname,
     required int scoreClean,
     required int scoreFacility,
     required int scorePrice,
     required String content,
     List<String> imageUrls = const [],
   }) async {
-    // user_profile에서 닉네임 조회
-    String nickname = '익명';
     try {
-      final profile = await _client
-          .schema(_schema)
-          .from('user_profile')
-          .select('nickname')
-          .eq('id', userId)
-          .maybeSingle();
-      nickname = profile?['nickname'] as String? ?? '익명';
-    } catch (_) {
-      // 닉네임 조회 실패 시 '익명'으로 진행
+      await _client.schema(_schema).from(_table).insert({
+        'id': id,
+        'car_wash_id': carWashId,
+        'user_id': userId,
+        'nickname': nickname,
+        'score_clean': scoreClean,
+        'score_facility': scoreFacility,
+        'score_price': scorePrice,
+        'content': content,
+        'images': imageUrls,
+      });
+    } on PostgrestException catch (e) {
+      if (!isAlreadySaved(e)) rethrow;
     }
-
-    final data = await _client
-        .schema(_schema)
-        .from(_table)
-        .insert({
-          'car_wash_id': carWashId,
-          'user_id': userId,
-          'nickname': nickname,
-          'score_clean': scoreClean,
-          'score_facility': scoreFacility,
-          'score_price': scorePrice,
-          'content': content,
-          'images': imageUrls,
-        })
-        .select()
-        .single();
-
-    return Review.fromJson(data);
   }
 
   /// 리뷰 삭제

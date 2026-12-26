@@ -24,6 +24,7 @@ class FakeBackend {
   /// [signedIn]이면 로그인된 세션이 저장된 상태로 시작한다.
   static Future<FakeBackend> start({
     bool signedIn = false,
+    bool deepLinks = false,
     Map<String, Object> prefs = const {},
   }) async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -36,7 +37,7 @@ class FakeBackend {
       httpClient: MockClient(backend._handle),
       authOptions: FlutterAuthClientOptions(
         autoRefreshToken: false,
-        detectSessionInUri: false,
+        detectSessionInUri: deepLinks,
         localStorage: signedIn
             ? _SessionStorage(jsonEncode(sessionJson()))
             : const EmptyLocalStorage(),
@@ -112,6 +113,9 @@ class FakeBackend {
           request: request,
         );
       }
+    }
+    if (request.url.path.contains('/storage/v1/object/')) {
+      return http.Response('{"Key":"uploaded"}', 200, request: request);
     }
     return http.Response('[]', 200, request: request);
   }

@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../utils/submission_id.dart';
 import 'umami_client.dart';
 
 /// 앱 사용 이벤트 측정(셀프호스팅 Umami, `POST /api/send` 직접 호출).
@@ -133,13 +134,5 @@ class Analytics {
 
   /// 설치마다 새로 만드는 무작위 UUID v4 (기기·계정과 무관).
   @visibleForTesting
-  static String randomId([Random? random]) {
-    final r = random ?? Random.secure();
-    final b = List<int>.generate(16, (_) => r.nextInt(256));
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
-    return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-'
-        '${h.substring(16, 20)}-${h.substring(20)}';
-  }
+  static String randomId([Random? random]) => randomUuid(random);
 }
