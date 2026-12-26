@@ -49,6 +49,7 @@ class SqlIntegrationTest(unittest.TestCase):
         psql(file=os.path.join(ROOT, "pipeline/tests/sql/schema_stub.sql"))
         psql(file=os.path.join(ROOT, "supabase/migrations/20261201000000_carwash_pipeline.sql"))
         psql(file=os.path.join(ROOT, "supabase/migrations/20261202000000_carwash_merge_fix.sql"))
+        psql(file=os.path.join(ROOT, "supabase/migrations/20261226000000_carwash_rollback_guard.sql"))
 
     def setUp(self):
         q("truncate infowash.review, infowash.favorite, infowash.report, infowash.car_wash_snapshot, "
@@ -211,6 +212,40 @@ class SqlIntegrationTest(unittest.TestCase):
                            f"from infowash.car_wash where id in ('{k}','{k2}') order by id"), "ACTIVE0true\nACTIVE0true")
         self.assertEqual(q("select count(*) from infowash.car_wash where status='ACTIVE' and external_id in ('D','D2')"), "0")
         self.assertEqual(q(f"select count(*) from infowash.review where car_wash_id='{k}'"), "1")
+
+    def test_rollback_refused_after_merge(self):
+        """반영 → 중복 병합 → 롤백: 스냅숏 복원이 MERGED 행을 되살리지 않도록 막고, 병합을 되돌리면 롤백된다."""
+        k, d = "00000000-0000-0000-0000-0000000000e1", "00000000-0000-0000-0000-0000000000e2"
+        frows, fitems = filler()
+        self.seed([dict(id=i, name="가셀프", address="지번 " + e, road_address="도로명 " + e, lat=37.5, lng=127.0, external_id=e)
+                   for i, e in ((k, "K"), (d, "D"))] + frows)
+        self.apply([src("K", "가셀프", 37.5, 127.0), src("D", "가셀프", 37.5, 127.0)] + fitems, "2027-01")
+        self.assertTrue(self.merge(k, d)["merged"])
+        with self.assertRaises(subprocess.CalledProcessError) as cm:
+            q("select infowash.rollback_car_wash_release('2027-01')")
+        self.assertIn("중복 병합", cm.exception.stderr)
+        self.assertEqual(q(f"select status from infowash.car_wash where id='{d}'"), "MERGED")
+        q(f"select infowash.unmerge_car_wash('{d}')")
+        q("select infowash.rollback_car_wash_release('2027-01')")
+        self.assertEqual(q("select status from infowash.data_release where id='2027-01'"), "ROLLED_BACK")
+
+    def test_january_flow_keeps_values_and_twins(self):
+        """이전 누락 기록이 있는 상태에서 반영: 빈 원본 값은 안 지우고, 이미 새 행이 있는 옛 행은 닫지 않는다."""
+        ids = [f"00000000-0000-0000-0000-0000000000f{i}" for i in range(1, 5)]
+        frows, fitems = filler()
+        addr = dict(address="서울특별시 중구 1", road_address="서울특별시 중구 가로 1")
+        self.seed([dict(id=ids[0], name="대호셀프", lat=0, lng=0.0069, external_id="OLD", source_missing_months=1, **addr),
+                   dict(id=ids[1], name="대호셀프", lat=37.5, lng=127.0, external_id="NEW", **addr),
+                   dict(id=ids[2], name="사라진셀프", address="x", road_address="서울특별시 중구 나로 2", lat=37.6, lng=127.0,
+                        external_id="GONE", source_missing_months=1)] + frows)
+        q(f"update infowash.car_wash set phone='02-123-4567' where id='{ids[1]}'")
+        items = [src("NEW", "대호셀프", 37.5, 127.0, LCTN_ROAD_NM_ADDR="", LCTN_LOTNO_ADDR="")] + fitems
+        _, out = self.apply(items, "2027-01")
+        self.assertEqual((out["result"]["close"], out["result"]["insert"]), (1, 0))
+        self.assertEqual(q("select string_agg(status, ',' order by id) from infowash.car_wash where id::text like '%0f_'"),
+                         "ACTIVE,ACTIVE,CLOSED")
+        self.assertEqual(q(f"select concat_ws('|', phone, address, road_address) from infowash.car_wash where id='{ids[1]}'"),
+                         "02-123-4567|서울특별시 중구 1|서울특별시 중구 가로 1")
 
     def test_dedupe_apply_and_rollback_scripts(self):
         """prep-dedupe --tier1 이 만드는 apply.sql(백업 포함)·rollback.sql 을 그대로 실행."""

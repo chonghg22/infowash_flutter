@@ -118,5 +118,34 @@ class CollectApiTest(unittest.TestCase):
             self.run_api(FakeApi(233, {2: [0] * 9}), budget=50)
 
 
+class AutoFallbackTest(unittest.TestCase):
+    def collect(self, api_error, csv_rows):
+        with mock.patch.dict(c.os.environ, {c.KEY_ENV: KEY}), \
+                mock.patch.object(c, "_collect_api", side_effect=api_error), \
+                mock.patch.object(c, "collect_file", return_value=[{}] * csv_rows):
+            return c.collect("auto")
+
+    def fail_after_total(self, total):
+        def run(key, seen, **_):
+            seen["total"] = total
+            raise c.CollectError("부족")
+        return run
+
+    def test_csv_used_when_api_fails(self):
+        used, items = self.collect(self.fail_after_total(1000), 995)
+        self.assertEqual((used, len(items)), ("file", 995))
+
+    def test_short_csv_still_fails(self):
+        with self.assertRaisesRegex(c.CollectError, "전국 CSV 도 부족함: 900 < totalCount 1000"):
+            self.collect(self.fail_after_total(1000), 900)
+
+    def test_explicit_api_does_not_fall_back(self):
+        with mock.patch.dict(c.os.environ, {c.KEY_ENV: KEY}), \
+                mock.patch.object(c, "_collect_api", side_effect=c.CollectError("x")), \
+                mock.patch.object(c, "collect_file") as f, self.assertRaises(c.CollectError):
+            c.collect("api")
+        f.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

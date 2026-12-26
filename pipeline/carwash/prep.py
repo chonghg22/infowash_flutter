@@ -8,10 +8,9 @@
 from __future__ import annotations
 
 import csv
-import re
 
 from .diff import _Grid
-from .normalize import clean_text, distance_m, name_key, names_similar, normalize_phone, strip_pii
+from .normalize import clean_text, distance_m, name_key, names_similar, normalize_phone, road_key, strip_pii
 
 
 def _sql_str(v) -> str:
@@ -168,15 +167,6 @@ def classify_tier1(pairs: list[dict], existing: list[dict]) -> list[dict]:
             "keep_phone": kp, "drop_phone": dp,
         })
     return out
-
-
-_ROAD = re.compile(r"(\S+(?:로|길))\s*(\d+(?:-\d+)?)")
-
-
-def road_key(addr: str | None) -> str | None:
-    """'울산광역시 울주군 범서읍 장검1길 11' → '장검1길 11'(시도 표기·괄호 동명 차이 무시). 도로명이 없으면 None."""
-    m = _ROAD.findall(re.sub(r"\([^)]*\)", " ", addr or ""))
-    return " ".join(m[-1]) if m else None
 
 
 def dedupe_apply_sql(pairs: list[dict], *, batch: str, backup_suffix: str) -> str:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 # 원본(API 키 형식)에서 절대 저장하지 않는 컬럼.
@@ -61,6 +62,10 @@ def is_self_wash(item: dict, *, exclude_gas_station: bool = True) -> bool:
     return any(kw in cws_type + name + biz_type for kw in SELF_WASH_KEYWORDS)
 
 
+def in_korea(lat: float, lng: float) -> bool:
+    return LAT_RANGE[0] <= lat <= LAT_RANGE[1] and LNG_RANGE[0] <= lng <= LNG_RANGE[1]
+
+
 def parse_coord(item: dict) -> tuple[float, float] | None:
     try:
         lat = float((item.get("WGS84_LAT") or "").strip())
@@ -69,7 +74,7 @@ def parse_coord(item: dict) -> tuple[float, float] | None:
         return None
     if not (math.isfinite(lat) and math.isfinite(lng)):
         return None
-    if not (LAT_RANGE[0] <= lat <= LAT_RANGE[1] and LNG_RANGE[0] <= lng <= LNG_RANGE[1]):
+    if not in_korea(lat, lng):
         return None
     return round(lat, 7), round(lng, 7)
 
@@ -123,6 +128,25 @@ class Normalized:
     duplicate_ids: int = 0
     no_id: int = 0  # 관리번호 없는 셀프세차장(기준 키가 없어 반영하지 않음)
     source_total: int = 0
+    org_counts: Counter = field(default_factory=Counter)  # 지자체 코드 → 원본 전체 건수(셀프 아닌 곳 포함)
+
+
+# 한 좌표에 도로명 주소가 이만큼 다르게 몰려 있으면 지자체가 넣은 임시 좌표(시청 위치·소수점 버림 등)로 본다.
+SHARED_COORD_MIN_ROADS = 3
+
+
+def org_code(external_id: str | None) -> str | None:
+    """관리번호(연도 4 + 지자체 코드 7 + 일련번호)에서 지자체 코드."""
+    return external_id[4:11] if external_id and len(external_id) == 18 and external_id.isdigit() else None
+
+
+def _shared_coords(items: list[dict]) -> set[tuple[float, float]]:
+    roads = defaultdict(set)
+    for it in items:
+        coord, road = parse_coord(it), road_key(it.get("LCTN_ROAD_NM_ADDR"))
+        if coord and road:
+            roads[coord].add(road)
+    return {c for c, r in roads.items() if len(r) >= SHARED_COORD_MIN_ROADS}
 
 
 def normalize_item(item: dict, *, exclude_gas_station: bool = True) -> tuple[dict | None, str | None]:
@@ -155,6 +179,7 @@ def normalize_item(item: dict, *, exclude_gas_station: bool = True) -> tuple[dic
         # 아래는 리포트·메타용(동기화 대상 아님)
         "sido": clean_text(item.get("CTPV_NM")),
         "sigungu": sgg,
+        "lot_missing": lot is None,  # address 가 시군구·도로명으로 대신 채워짐
         "source_modified_at": clean_text(item.get("LAST_MDFCN_PNT")),
     }
     return record, reason
@@ -165,10 +190,15 @@ def normalize_all(items: list[dict], *, exclude_gas_station: bool = True) -> Nor
     out = Normalized(source_total=len(items))
     by_id: dict[str, dict] = {}
     no_id: list[dict] = []
+    shared = _shared_coords(items)
     for raw in items:
         item = strip_pii(raw)
         record, reason = normalize_item(item, exclude_gas_station=exclude_gas_station)
         ext = clean_text(item.get("MNG_NO"))
+        for org in {org_code(ext), clean_text(item.get("OPN_ATMY_GRP_CD"))} - {None}:
+            out.org_counts[org] += 1
+        if record is not None:
+            record["coord_shared"] = (record["lat"], record["lng"]) in shared
         if reason is not None:
             if ext:
                 out.excluded.setdefault(ext, reason)
@@ -211,6 +241,15 @@ def names_similar(a: str | None, b: str | None, threshold: float = 0.6) -> bool:
     if ka == kb or ka in kb or kb in ka:
         return True
     return SequenceMatcher(None, ka, kb).ratio() >= threshold
+
+
+_ROAD = re.compile(r"(\S+(?:로|길))\s*(\d+(?:-\d+)?)")
+
+
+def road_key(addr: str | None) -> str | None:
+    """'울산광역시 울주군 범서읍 장검1길 11' → '장검1길 11'(시도 표기·괄호 동명 차이 무시). 도로명이 없으면 None."""
+    m = _ROAD.findall(re.sub(r"\([^)]*\)", " ", addr or ""))
+    return " ".join(m[-1]) if m else None
 
 
 def distance_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
