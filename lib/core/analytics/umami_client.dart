@@ -80,7 +80,7 @@ class UmamiClient {
       }
       unawaited(flush());
     } catch (e) {
-      debugPrint('[Umami] track 실패(무시): $e');
+      debugPrint('[Umami] track 실패(무시): ${e.runtimeType}');
     }
   }
 

@@ -112,7 +112,7 @@ void main() {
     expect(find.byType(SnackBar), findsOneWidget);
   });
 
-  testWidgets('네이버지도도 스토어도 없으면 멈추지 않고 안내한다', (tester) async {
+  testWidgets('지도 앱도 웹도 열 수 없으면 멈추지 않고 안내한다', (tester) async {
     await start(tester, rows: {'x': carWashRow('x')});
     FakeLauncher(canLaunch: false, launches: false);
     await pumpApp(tester, location: '/detail/x', overrides: overrides);

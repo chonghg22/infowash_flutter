@@ -21,10 +21,15 @@ class LocationFailure implements Exception {
 
 // ── LocationNotifier (AsyncNotifier) ─────────────────────────────────────────
 class LocationNotifier extends AsyncNotifier<Position?> {
+  /// 앱을 켤 때는 권한 창을 띄우지 않는다. 허용한 적이 없으면 null(아직 모름)이고,
+  /// 사용자가 '내 위치로 찾기'를 누르면 [refresh]가 권한을 요청한다.
   @override
-  Future<Position?> build() => _fetch();
+  Future<Position?> build() => _fetch(ask: false);
 
-  Future<Position?> _fetch() async {
+  Future<Position?> _fetch({required bool ask}) async {
+    var permission = await Geolocator.checkPermission();
+    if (!ask && !_isGranted(permission)) return null;
+
     // 위치 서비스 활성화 확인
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
@@ -32,8 +37,6 @@ class LocationNotifier extends AsyncNotifier<Position?> {
       throw const LocationFailure(LocationProblem.serviceOff);
     }
 
-    // 권한 확인 및 요청
-    var permission = await Geolocator.checkPermission();
     var step = 'already';
     if (permission == LocationPermission.denied) {
       step = 'requested';
@@ -61,22 +64,74 @@ class LocationNotifier extends AsyncNotifier<Position?> {
       return lastKnown;
     }
 
-    // 처음 실행: 저정밀로 빠르게 가져오기
+    // 저장된 위치가 없다(처음 실행). 저정밀 요청은 휴대폰에 캐시된 위치가 없으면
+    // 답이 없을 수 있으므로 GPS와 Wi-Fi를 모두 쓰는 요청으로 첫 위치를 받는다.
     return Geolocator.getCurrentPosition(
-      desiredAccuracy: LocationAccuracy.low,
-      timeLimit: const Duration(seconds: 10),
+      desiredAccuracy: LocationAccuracy.high,
+      timeLimit: const Duration(seconds: 15),
     );
   }
+
+  static bool _isGranted(LocationPermission p) =>
+      p == LocationPermission.always || p == LocationPermission.whileInUse;
+
+  /// 화면에 이미 알린 오류. 홈 화면은 탭을 옮기면 새로 만들어지므로 여기에 둔다.
+  Object? shownError;
 
   Future<void>? _refreshing;
 
   /// 위치 새로고침. 이미 하는 중이면 그 결과를 기다린다.
-  Future<void> refresh() =>
-      _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
+  /// [ask]가 false면 권한이 없어도 요청하지 않는다(설정에서 돌아왔을 때).
+  Future<void> refresh({bool ask = true}) =>
+      _refreshing ??= _refresh(ask).whenComplete(() => _refreshing = null);
 
-  Future<void> _refresh() async {
+  Future<void> _refresh(bool ask) async {
     state = const AsyncLoading();
-    state = await AsyncValue.guard(_fetch);
+    state = await AsyncValue.guard(() => _fetch(ask: ask));
+  }
+
+  /// 길찾기 출발지로 쓸 수 있는 위치의 나이. 이보다 오래됐으면 이미 이동했을 수 있다.
+  static const _maxOriginAge = Duration(minutes: 2);
+
+  /// 휴대폰이 아는 위치와 앱이 받아 둔 위치 중 더 최근 것.
+  /// 권한이 없거나 둘 다 오래됐으면 null.
+  Future<Position?> recentPosition() async {
+    try {
+      if (!_isGranted(await Geolocator.checkPermission())) return null;
+      Position? latest = state.valueOrNull;
+      final known = await Geolocator.getLastKnownPosition();
+      if (known != null &&
+          (latest == null || known.timestamp.isAfter(latest.timestamp))) {
+        latest = known;
+      }
+      if (latest == null) return null;
+      final age = DateTime.now().difference(latest.timestamp);
+      return age <= _maxOriginAge ? latest : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 권한을 묻거나 설정을 열지 않고 위치를 새로 받을 수 있는지.
+  Future<bool> canLocate() async {
+    try {
+      return _isGranted(await Geolocator.checkPermission()) &&
+          await Geolocator.isLocationServiceEnabled();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 길찾기 출발지로 쓸 위치를 짧게 새로 받는다. 못 받으면 null.
+  Future<Position?> freshPosition() async {
+    try {
+      return await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 3),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 }
 

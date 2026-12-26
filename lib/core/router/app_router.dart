@@ -14,14 +14,12 @@ import '../../presentation/screens/home/home_screen.dart';
 import '../../presentation/screens/list/list_screen.dart';
 import '../../presentation/screens/report/report_screen.dart';
 import '../../presentation/screens/review/review_screen.dart';
-import '../../presentation/screens/splash/splash_screen.dart';
 import '../../presentation/widgets/main_shell.dart';
 
 // ── Route paths ───────────────────────────────────────────────────────────────
 class AppRoutes {
   AppRoutes._();
 
-  static const splash = '/';
   static const home = '/home';
   static const list = '/list';
   static const detail = '/detail/:id';
@@ -65,7 +63,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   ref.onDispose(authNotifier.dispose);
 
   return GoRouter(
-    initialLocation: AppRoutes.splash,
+    initialLocation: AppRoutes.home,
     debugLogDiagnostics: kDebugMode,
     refreshListenable: authNotifier,
 
@@ -85,12 +83,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     },
 
     routes: [
-      // Splash
-      GoRoute(
-        path: AppRoutes.splash,
-        builder: (context, state) => const SplashScreen(),
-      ),
-
       // Login
       GoRoute(
         path: AppRoutes.login,

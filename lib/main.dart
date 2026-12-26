@@ -36,8 +36,10 @@ void main() async {
   // ── GPS 워밍업 (위치 권한 있을 때 미리 요청) ──────────────────
   try {
     final permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.always ||
-        permission == LocationPermission.whileInUse) {
+    if ((permission == LocationPermission.always ||
+            permission == LocationPermission.whileInUse) &&
+        // 꺼져 있을 때 요청하면 시스템 창이 먼저 뜬다. 안내는 지도 화면이 한다.
+        await Geolocator.isLocationServiceEnabled()) {
       // 결과는 쓰지 않는다. 실패해도 무시한다.
       Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.low)
           .ignore();

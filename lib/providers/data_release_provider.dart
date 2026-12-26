@@ -21,7 +21,7 @@ final dataReleaseDateProvider = FutureProvider<DateTime?>((ref) async {
         .limit(1);
     return parseDataReleaseDate(rows as List<dynamic>);
   } catch (e) {
-    debugPrint('[dataRelease] 기준일 조회 실패 → 표시 안 함: $e');
+    debugPrint('[dataRelease] 기준일 조회 실패 → 표시 안 함: ${e.runtimeType}');
     return null;
   }
 });

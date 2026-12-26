@@ -43,7 +43,6 @@ class AppConstants {
   static const double defaultLatitude = 37.5665;  // 서울 시청
   static const double defaultLongitude = 126.9780;
   static const double defaultZoomLevel = 12.0;
-  static const double searchRadiusKm = 5.0;
 }
 
 class NavTabConfig {

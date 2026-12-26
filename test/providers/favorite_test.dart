@@ -1,7 +1,9 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:infowash/data/models/car_wash.dart';
 import 'package:infowash/providers/favorite_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -95,5 +97,25 @@ void main() {
     await c.read(favoriteProvider.future);
     await FakeBackend.idle();
     expect(c.read(favoriteProvider).value!.single.id, 'a');
+  });
+
+  test('통신이 끊겨도 로그에 서버 주소를 남기지 않는다', () async {
+    final backend = await FakeBackend.start(prefs: {
+      _key: [jsonEncode(carWashRow('a'))],
+    });
+    // 실제 통신 오류처럼 주소가 든 오류를 던진다.
+    backend.on('/car_wash',
+        (req) => throw http.ClientException('Connection failed', req.url));
+    final logs = <String>[];
+    final original = debugPrint;
+    debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+    addTearDown(() => debugPrint = original);
+
+    final c = makeContainer();
+    c.listen(favoriteProvider, (_, __) {});
+    await c.read(favoriteProvider.future);
+    await FakeBackend.idle();
+    expect(logs.where((l) => l.contains('최신 정보 확인 실패')), isNotEmpty);
+    expect(logs.join(), isNot(contains('fake.invalid')));
   });
 }

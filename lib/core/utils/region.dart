@@ -28,30 +28,16 @@ const Map<String, String> _cityAliases = {
   '제주특별자치도': '제주',
 };
 
-const Set<String> _cityShortNames = {
-  '서울',
-  '부산',
-  '대구',
-  '인천',
-  '광주',
-  '대전',
-  '울산',
-  '세종',
-  '경기',
-  '강원',
-  '충북',
-  '충남',
-  '전북',
-  '전남',
-  '경북',
-  '경남',
-  '제주',
-};
+/// 시·도 약칭. 지역을 고르는 화면이 보여 주는 순서와 같다.
+const List<String> cityNames = [
+  '서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', //
+  '경기', '강원', '충북', '충남', '전북', '전남', '경북', '경남', '제주',
+];
 
 /// 시·도 이름을 약칭으로 정규화한다. 시·도가 아니면 null.
 String? normalizeCity(String token) {
   final t = token.trim();
-  if (_cityShortNames.contains(t)) return t;
+  if (cityNames.contains(t)) return t;
   return _cityAliases[t];
 }
 

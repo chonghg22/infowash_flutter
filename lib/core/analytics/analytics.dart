@@ -18,9 +18,10 @@ import 'umami_client.dart';
 /// | app_open | first(true/false) |
 /// | location_permission | result(granted/denied/denied_forever/service_off), step(already/requested) |
 /// | map_results | result(zero/some), first — 세션 첫 결과와, 0건↔1건 이상이 바뀔 때만 |
+/// | location_guide | from(first/denied/denied_forever/service_off/unavailable/zero), choice(my_location/region/widen/nearest_list) |
 /// | list_search | kind(text/city/district), result(zero/some/pending) |
 /// | detail_view | - |
-/// | directions_click | target(naver_app/store) |
+/// | directions_click | target(naver_app/kakao_app/kakao_web) |
 /// | call_click | - |
 ///
 /// 전송은 릴리스 빌드에서만 켠다. 디버그에서 확인하려면
@@ -78,7 +79,7 @@ class Analytics {
       );
       instance.appOpen(firstOpen: firstOpen);
     } catch (e) {
-      debugPrint('[Analytics] init 실패(무시): $e');
+      debugPrint('[Analytics] init 실패(무시): ${e.runtimeType}');
     }
   }
 
@@ -101,6 +102,10 @@ class Analytics {
     _track('location_permission', {'result': result, 'step': step});
   }
 
+  /// 위치 안내 카드·지역 고르기에서 무엇을 골랐는지. 고른 지역 이름은 보내지 않는다.
+  void locationGuide({required String from, required String choice}) =>
+      _track('location_guide', {'from': from, 'choice': choice});
+
   /// 지도 주변 검색 결과. 카메라 이동마다 보내지 않도록 세션 첫 결과와
   /// 0건 ↔ 1건 이상이 바뀔 때만 보낸다.
   void mapResults(int count) {
@@ -120,7 +125,7 @@ class Analytics {
 
   void detailView() => _track('detail_view');
 
-  /// naver_app: 네이버지도 앱으로 열림 / store: 미설치라 스토어로 이동.
+  /// naver_app·kakao_app: 그 앱으로 열림 / kakao_web: 지도 앱이 없어 웹으로 열림.
   void directionsClick(String target) =>
       _track('directions_click', {'target': target});
 

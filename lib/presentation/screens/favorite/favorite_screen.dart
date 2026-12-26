@@ -6,6 +6,7 @@ import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/car_wash.dart';
 import '../../../providers/favorite_provider.dart';
+import '../../widgets/contact_actions.dart';
 
 class FavoriteScreen extends ConsumerWidget {
   const FavoriteScreen({super.key});
@@ -70,52 +71,58 @@ class FavoriteScreen extends ConsumerWidget {
                       .removeFavorite(cw.id);
                 },
                 child: Card(
-                  child: ListTile(
-                    contentPadding: const EdgeInsets.all(12),
-                    leading: Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE3F2FD),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: cw.images.isNotEmpty
-                          ? ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: Image.network(
-                                cw.images.first,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => const Icon(
+                  child: Column(
+                    children: [
+                      ListTile(
+                        contentPadding: const EdgeInsets.all(12),
+                        leading: Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE3F2FD),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: cw.images.isNotEmpty
+                              ? ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Image.network(
+                                    cw.images.first,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => const Icon(
+                                      Icons.local_car_wash,
+                                      color: AppTheme.primary,
+                                    ),
+                                  ),
+                                )
+                              : const Icon(
                                   Icons.local_car_wash,
                                   color: AppTheme.primary,
                                 ),
-                              ),
-                            )
-                          : const Icon(
-                              Icons.local_car_wash,
-                              color: AppTheme.primary,
-                            ),
-                    ),
-                    title: Text(
-                      cw.name,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      cw.isListed
-                          ? cw.roadAddress ?? cw.address
-                          : '목록에서 제외된 곳 · ${cw.roadAddress ?? cw.address}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppTheme.textSecondary,
-                        fontSize: 12,
+                        ),
+                        title: Text(
+                          cw.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          cw.isListed
+                              ? cw.roadAddress ?? cw.address
+                              : '목록에서 제외된 곳 · ${cw.roadAddress ?? cw.address}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppTheme.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                        trailing: const Icon(
+                          Icons.chevron_right,
+                          color: AppTheme.textSecondary,
+                        ),
+                        onTap: () => context.push(AppRoutes.detailPath(cw.id)),
                       ),
-                    ),
-                    trailing: const Icon(
-                      Icons.chevron_right,
-                      color: AppTheme.textSecondary,
-                    ),
-                    onTap: () => context.push(AppRoutes.detailPath(cw.id)),
+                      const Divider(),
+                      _Actions(carWash: cw),
+                    ],
                   ),
                 ),
               );
@@ -123,6 +130,44 @@ class FavoriteScreen extends ConsumerWidget {
           );
         },
       ),
+    );
+  }
+}
+
+// ── 카드 아래 전화·길찾기 ──────────────────────────────────────────────────────
+class _Actions extends ConsumerWidget {
+  const _Actions({required this.carWash});
+
+  final CarWash carWash;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final phone = carWash.phone?.trim() ?? '';
+    final style = TextButton.styleFrom(
+      foregroundColor: AppTheme.primary,
+      minimumSize: const Size.fromHeight(48),
+    );
+    // 카드마다 같은 버튼이 있으므로 화면 읽기에는 어느 곳인지 함께 알린다.
+    return Row(
+      children: [
+        if (phone.isNotEmpty)
+          Expanded(
+            child: TextButton.icon(
+              style: style,
+              onPressed: () => callPhone(context, phone),
+              icon: const Icon(Icons.phone_outlined, size: 18),
+              label: Text('전화', semanticsLabel: '${carWash.name} 전화 걸기'),
+            ),
+          ),
+        Expanded(
+          child: TextButton.icon(
+            style: style,
+            onPressed: () => openDirections(context, ref, carWash),
+            icon: const Icon(Icons.directions, size: 18),
+            label: Text('길찾기', semanticsLabel: '${carWash.name} 길찾기'),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -26,7 +26,7 @@ class FavoriteNotifier extends AsyncNotifier<List<CarWash>> {
         list.add(CarWash.fromJson(jsonDecode(s) as Map<String, dynamic>));
       } catch (e) {
         // 한 건이 깨졌다고 나머지까지 못 보게 하지 않는다.
-        debugPrint('[favorite] 읽을 수 없는 항목을 건너뜀: $e');
+        debugPrint('[favorite] 읽을 수 없는 항목을 건너뜀: ${e.runtimeType}');
       }
     }
     return list;
@@ -49,7 +49,7 @@ class FavoriteNotifier extends AsyncNotifier<List<CarWash>> {
         ];
       });
     } catch (e) {
-      debugPrint('[favorite] 최신 정보 확인 실패(저장된 값 사용): $e');
+      debugPrint('[favorite] 최신 정보 확인 실패(저장된 값 사용): ${e.runtimeType}');
     }
   }
 

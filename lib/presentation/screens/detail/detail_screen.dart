@@ -4,7 +4,6 @@ import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/analytics/analytics.dart';
 import '../../../core/router/app_router.dart';
@@ -16,6 +15,7 @@ import '../../../providers/car_wash_provider.dart';
 import '../../../providers/detail_provider.dart';
 import '../../../providers/favorite_provider.dart';
 import '../auth/login_screen.dart';
+import '../../widgets/contact_actions.dart';
 import '../../widgets/data_release_badge.dart';
 
 class DetailScreen extends ConsumerStatefulWidget {
@@ -34,47 +34,6 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   void initState() {
     super.initState();
     Analytics.instance.detailView();
-  }
-
-  Future<void> _launchPhone(String phone) async {
-    Analytics.instance.callClick();
-    final uri = Uri(scheme: 'tel', path: phone);
-    try {
-      if (await canLaunchUrl(uri) && await launchUrl(uri)) return;
-    } catch (e) {
-      debugPrint('전화 연결 실패: $e');
-    }
-    _notify('전화 앱을 열 수 없어요');
-  }
-
-  void _notify(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<void> _launchNaverMap(CarWash carWash) async {
-    final naverMapUrl =
-        'nmap://navigation?dlat=${carWash.lat}&dlng=${carWash.lng}'
-        '&dname=${Uri.encodeComponent(carWash.name)}&appname=com.infowash.app';
-    final uri = Uri.parse(naverMapUrl);
-
-    try {
-      if (await canLaunchUrl(uri)) {
-        Analytics.instance.directionsClick('naver_app');
-        if (await launchUrl(uri)) return;
-      } else {
-        Analytics.instance.directionsClick('store');
-        final opened = await launchUrl(
-          Uri.parse('market://details?id=com.nhn.android.nmap'),
-          mode: LaunchMode.externalApplication,
-        );
-        if (opened) return;
-      }
-    } catch (e) {
-      debugPrint('길찾기 열기 실패: $e');
-    }
-    _notify('네이버지도를 열 수 없어요');
   }
 
   Future<void> _toggleFavorite(CarWash carWash) async {
@@ -218,18 +177,23 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           // ── 이름 & 영업상태 ────────────────────────
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
+                          // 이름이 길거나 글자가 크면 기준일이 아랫줄로 내려간다.
+                          SizedBox(
+                            width: double.infinity,
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                Text(
                                   carWash.name,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineSmall,
+                                  style:
+                                      Theme.of(context).textTheme.headlineSmall,
                                 ),
-                              ),
-                              const DataReleaseBadge(large: true),
-                            ],
+                                const DataReleaseBadge(large: true),
+                              ],
+                            ),
                           ),
                           if (!carWash.isListed) ...[
                             const SizedBox(height: 12),
@@ -250,9 +214,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                               label: '전화 걸기 ${carWash.phone}',
                               button: true,
                               excludeSemantics: true,
-                              onTap: () => _launchPhone(carWash.phone!),
+                              onTap: () => callPhone(context, carWash.phone!),
                               child: InkWell(
-                                onTap: () => _launchPhone(carWash.phone!),
+                                onTap: () => callPhone(context, carWash.phone!),
                                 child: ConstrainedBox(
                                   constraints:
                                       const BoxConstraints(minHeight: 48),
@@ -444,7 +408,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
-                          onPressed: () => _launchNaverMap(carWash),
+                          onPressed: () => openDirections(context, ref, carWash),
                           icon: const Icon(Icons.directions, size: 18),
                           label: const Text('길찾기'),
                         ),

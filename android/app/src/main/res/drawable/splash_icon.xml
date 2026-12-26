@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 시작 화면 아이콘. scripts/generate_icon.dart가 그리는 앱 아이콘과 같은 모양이다.
+     Android 12 이상은 가운데 지름 2/3 원 안만 보여 주므로 조금 줄여 그린다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <group
+        android:pivotX="512"
+        android:pivotY="512"
+        android:scaleX="0.88"
+        android:scaleY="0.88"
+        android:translateY="70">
+        <!-- 차체 -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M332,350 L692,350 L812,500 A100,100 0 0 1 724,650 L300,650 A100,100 0 0 1 212,500 Z" />
+        <!-- 창문 -->
+        <path
+            android:fillColor="@color/splash_bg"
+            android:pathData="M362,380 L496,380 L509,480 L262,480 Z M516,380 L662,380 L762,480 L529,480 Z" />
+        <!-- 바퀴 -->
+        <path
+            android:fillColor="@color/splash_bg"
+            android:pathData="M270,650 a80,80 0 1 0 160,0 a80,80 0 1 0 -160,0 Z M594,650 a80,80 0 1 0 160,0 a80,80 0 1 0 -160,0 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M290,650 a60,60 0 1 0 120,0 a60,60 0 1 0 -120,0 Z M614,650 a60,60 0 1 0 120,0 a60,60 0 1 0 -120,0 Z" />
+        <!-- 물방울 -->
+        <path
+            android:fillAlpha="0.55"
+            android:fillColor="#FFFFFF"
+            android:pathData="M472,200 a40,40 0 1 0 80,0 a40,40 0 1 0 -80,0 Z M370,250 a30,30 0 1 0 60,0 a30,30 0 1 0 -60,0 Z M594,250 a30,30 0 1 0 60,0 a30,30 0 1 0 -60,0 Z" />
+    </group>
+</vector>

@@ -5,25 +5,31 @@ import 'package:flutter_naver_map/flutter_naver_map.dart';
 
 /// 네이버 지도 대신 쓰는 가짜 지도. 카메라와 마커만 흉내 낸다.
 class FakeMap {
-  final controller = FakeMapController();
+  late final controller = FakeMapController(() => _onCameraIdle?.call());
   void Function(NaverMapController)? _onMapReady;
   void Function(NCameraUpdateReason, bool)? _onCameraChange;
   VoidCallback? _onCameraIdle;
+  VoidCallback? _onMapLoaded;
 
   Widget build({
     required NaverMapViewOptions options,
     required void Function(NaverMapController) onMapReady,
     required void Function(NCameraUpdateReason, bool) onCameraChange,
     required VoidCallback onCameraIdle,
+    required VoidCallback onMapLoaded,
     required VoidCallback onMapTapped,
   }) {
     _onMapReady = onMapReady;
     _onCameraChange = onCameraChange;
     _onCameraIdle = onCameraIdle;
+    _onMapLoaded = onMapLoaded;
     return const SizedBox.expand();
   }
 
   void ready() => _onMapReady!(controller);
+
+  /// 지도 그림까지 다 불러온 상황(오프라인이면 오지 않는다).
+  void loaded() => _onMapLoaded!();
 
   /// 사용자가 손으로 지도를 옮긴 상황.
   void drag(double lat, double lng, {double zoom = 14}) {
@@ -36,6 +42,9 @@ class FakeMap {
 }
 
 class FakeMapController implements NaverMapController {
+  FakeMapController(this._onMoved);
+  final VoidCallback _onMoved;
+
   NCameraPosition position =
       const NCameraPosition(target: NLatLng(37.5665, 126.978), zoom: 12);
 
@@ -54,6 +63,15 @@ class FakeMapController implements NaverMapController {
   @override
   Future<bool> updateCamera(NCameraUpdate update) async {
     cameraUpdates++;
+    final to = update.toNPayload().map;
+    final target = to['target'] as Map?;
+    position = NCameraPosition(
+      target: target == null
+          ? position.target
+          : NLatLng(target['lat'] as double, target['lng'] as double),
+      zoom: to['zoom'] as double? ?? position.zoom,
+    );
+    _onMoved();
     return false;
   }
 

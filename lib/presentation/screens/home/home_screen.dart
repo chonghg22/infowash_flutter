@@ -1,21 +1,28 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/analytics/analytics.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/car_wash.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/car_wash_provider.dart';
+import '../../../providers/list_provider.dart';
+import '../../../providers/location_guide_provider.dart';
 import '../../../providers/location_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../auth/login_screen.dart';
 import '../../widgets/data_release_badge.dart';
+import '../../widgets/guide_card.dart';
+import '../../widgets/region_sheet.dart';
 import 'home_map.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -26,6 +33,12 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class HomeScreenState extends ConsumerState<HomeScreen> {
+  static const _myLocationZoom = 14.0;
+
+  /// 화면 폭에 반경 10km가 거의 다 들어오는 줌
+  static const _wideZoom = 10.2;
+  static const _wideRadiusM = 10000;
+
   NaverMapController? _mapController;
   CarWash? _selectedCarWash;
 
@@ -38,16 +51,86 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
   /// 지금 지도에 그려 둔 세차장
   Set<CarWash> _drawn = const {};
 
+  /// 이 화면 안에서만 쓰는 안내 띠. 앱 전체 것을 쓰면 상세 화면까지 따라가
+  /// 아래쪽 버튼을 가린다.
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+
   /// '재시도'를 눌렀으면 또 실패했을 때도 알린다.
   bool _retrying = false;
 
+  /// '넓히기'로 줄여 놓은 지도. 뒤늦게 온 정확한 위치가 다시 확대하지 않게 한다.
+  /// 탭을 옮기면 화면이 새로 만들어지므로 provider에 둔다.
+  bool get _widened => ref.read(mapWidenedProvider);
+  set _widened(bool value) =>
+      ref.read(mapWidenedProvider.notifier).state = value;
+
+  /// GPS가 늦어 위치를 찾지 못했다는 카드
+  bool _showGpsCard = false;
+
+  /// 0곳 카드를 닫았는지. 세차장이 다시 나오면 되돌린다.
+  bool _zeroCardClosed = false;
+
+  /// 위치·지역 창이 이미 떠 있는지
+  bool _sheetOpen = false;
+
+  /// 휴대폰 설정으로 보낸 이유. 돌아오면 위치를 다시 확인한다.
+  LocationProblem? _sentToSettingsFor;
+
+  /// 설정에서 돌아와 확인하는 중. 아직 꺼져 있어도 같은 창을 또 띄우지 않는다.
+  bool _recheckingQuietly = false;
+
+  /// 지도가 처음 그려지기 전의 검은 화면을 가리는 밝은 바탕. 지도 그림이 끝내
+  /// 오지 않아도(오프라인, 인증 실패) [_coverTimer]가 걷는다.
+  bool _mapCovered = true;
+  Timer? _coverTimer;
+
+  /// 지금 떠 있는 검색 실패 띠. 닫히면 지도에 '다시 시도' 표시를 남긴다.
+  Object? _failureStrip;
+
   Timer? _debounceTimer;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _onReturnFromSettings);
+    _uncoverMapAfter(const Duration(seconds: 5));
+    // 다른 탭에 있는 동안 위치 찾기가 실패했으면 돌아와서 알린다.
+    final location = ref.read(locationNotifierProvider);
+    if (!location.isLoading &&
+        location.hasError &&
+        LocationFailure.of(location.error) == LocationProblem.unavailable &&
+        _isNewLocationError(location.error)) {
+      _showGpsCard = true;
+    }
+  }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _debounceTimer?.cancel();
+    _coverTimer?.cancel();
     _mapController?.dispose();
     super.dispose();
+  }
+
+  void _uncoverMapAfter(Duration delay) {
+    if (!_mapCovered) return;
+    _coverTimer?.cancel();
+    _coverTimer = Timer(delay, _uncoverMap);
+  }
+
+  void _uncoverMap() {
+    _coverTimer?.cancel();
+    if (mounted && _mapCovered) setState(() => _mapCovered = false);
+  }
+
+  /// 아직 알리지 않은 위치 오류인지. 확인한 오류는 알린 것으로 적어 둔다.
+  bool _isNewLocationError(Object? error) {
+    final notifier = ref.read(locationNotifierProvider.notifier);
+    if (identical(notifier.shownError, error)) return false;
+    notifier.shownError = error;
+    return true;
   }
 
   // ── 줌 레벨 → 검색 반경(km) ────────────────────────────────────────────────
@@ -97,7 +180,21 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
   void _moveToCurrentPosition() {
     final position = ref.read(locationNotifierProvider).valueOrNull;
     final controller = _mapController;
-    if (position == null || controller == null || _userMovedMap) return;
+    if (position == null || controller == null) return;
+    if (_userMovedMap) return;
+    if (_widened) {
+      // 넓혀서 찾은 범위 안이면 그대로 둔다. 오래된 위치로 시작해 지금 위치가
+      // 그 밖이면 엉뚱한 곳을 보고 있는 것이므로 다시 맞춘다.
+      final searched = ref.read(mapSearchParamsProvider);
+      if (searched == null ||
+          Geolocator.distanceBetween(searched.lat, searched.lng,
+                  position.latitude, position.longitude) <
+              _wideRadiusM) {
+        return;
+      }
+      _widened = false;
+      _zeroCardClosed = false;
+    }
 
     // 처음에는 마지막으로 알려진 위치가 오고 정확한 위치가 뒤따른다.
     // 거의 같은 자리면 다시 움직이지 않는다.
@@ -112,17 +209,40 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     controller.updateCamera(
       NCameraUpdate.scrollAndZoomTo(
         target: NLatLng(position.latitude, position.longitude),
-        zoom: 14,
+        zoom: _myLocationZoom,
       ),
     );
   }
 
   /// 현재 위치 버튼: 지도를 옮겨 둔 상태여도 내 위치로 돌아온다.
-  Future<void> _goToMyLocation() async {
+  Future<void> _goToMyLocation({bool ask = true}) async {
     _userMovedMap = false;
+    _widened = false;
     _centeredOn = null;
-    await ref.read(locationNotifierProvider.notifier).refresh();
+    setState(() {
+      _showGpsCard = false;
+      _zeroCardClosed = false;
+    });
+    if (ask) unawaited(ref.read(locationGuideProvider.notifier).markDone());
+    await ref.read(locationNotifierProvider.notifier).refresh(ask: ask);
     if (mounted) _moveToCurrentPosition();
+  }
+
+  Future<void> _onReturnFromSettings() async {
+    final reason = _sentToSettingsFor;
+    if (reason == null) return;
+    _sentToSettingsFor = null;
+    // 휴대폰 위치를 켜고 왔으면 하던 대로 권한까지 묻는다. 켜지 않았거나 앱 권한
+    // 설정에서 돌아왔으면 다시 묻지 않는다.
+    final ask = reason == LocationProblem.serviceOff &&
+        await Geolocator.isLocationServiceEnabled().catchError((_) => false);
+    if (!mounted) return;
+    _recheckingQuietly = !ask;
+    try {
+      await _goToMyLocation(ask: ask);
+    } finally {
+      _recheckingQuietly = false;
+    }
   }
 
   // ── 카메라 이동 완료 → debounce 후 재검색 ─────────────────────────────────
@@ -152,7 +272,8 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     ref.read(mapSearchParamsProvider.notifier).state = (
       lat: position.latitude,
       lng: position.longitude,
-      radiusKm: AppConstants.searchRadiusKm,
+      // 곧 내 위치로 확대되므로 그 반경으로 찾는다(넓게 찾았다가 줄지 않게).
+      radiusKm: _radiusFromZoom(_myLocationZoom),
     );
   }
 
@@ -164,61 +285,206 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
   // ── 위치를 얻지 못했을 때 안내 ─────────────────────────────────────────────
   void _showLocationProblem(LocationProblem problem) {
     if (!mounted) return;
-    void retry() => ref.read(locationNotifierProvider.notifier).refresh();
-
-    // 권한도 서비스도 정상인데 GPS가 늦은 경우: 창으로 막지 않고 짧게 알린다.
+    // 권한도 서비스도 정상인데 GPS가 늦은 경우: 창으로 막지 않고 카드로 알린다.
     if (problem == LocationProblem.unavailable) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: const Text('현재 위치를 찾지 못했어요'),
-        action: SnackBarAction(label: '다시 시도', onPressed: retry),
-      ));
+      setState(() => _showGpsCard = true);
       return;
     }
+    if (_recheckingQuietly) return;
 
-    final (title, message, label, action) = switch (problem) {
-      LocationProblem.serviceOff => (
-          '위치 서비스 꺼짐',
-          '휴대전화의 위치 서비스가 꺼져 있습니다.\n설정에서 위치를 켜주세요.',
-          '설정으로 이동',
-          () {
-            Geolocator.openLocationSettings();
-          },
-        ),
-      LocationProblem.deniedForever => (
-          '위치 권한 필요',
-          '위치 권한이 영구적으로 거부되었습니다.\n설정 앱에서 위치 권한을 허용해주세요.',
-          '설정으로 이동',
-          () {
-            Geolocator.openAppSettings();
-          },
-        ),
-      _ => (
-          '위치 권한 필요',
-          '주변 세차장을 찾으려면 위치 권한이 필요합니다.',
-          '다시 시도',
-          retry,
-        ),
-    };
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(title),
-        content: Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('닫기'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              action();
-            },
-            child: Text(label),
-          ),
-        ],
+    void openSettings(Future<bool> Function() open) {
+      _sentToSettingsFor = problem;
+      open().ignore();
+    }
+
+    switch (problem) {
+      case LocationProblem.serviceOff:
+        _openRegions(
+          from: 'service_off',
+          title: '휴대폰 위치가 꺼져 있어요',
+          body: '지역을 고르거나 휴대폰 위치를 켜 주세요.',
+          locationLabel: '휴대폰 위치 켜기',
+          onLocation: () => openSettings(Geolocator.openLocationSettings),
+        );
+      case LocationProblem.deniedForever:
+        _openRegions(
+          from: 'denied_forever',
+          title: '위치 없이도 찾을 수 있어요',
+          body: '지역을 고르거나 설정에서 위치 권한을 켜 주세요.',
+          locationLabel: '설정에서 위치 켜기',
+          onLocation: () => openSettings(Geolocator.openAppSettings),
+        );
+      case LocationProblem.denied || LocationProblem.unavailable:
+        _openRegions(
+          from: 'denied',
+          title: '위치 없이도 찾을 수 있어요',
+          locationLabel: '위치 켜기',
+          onLocation: _goToMyLocation,
+        );
+    }
+  }
+
+  // ── 지역 고르기 → 그 지역 목록 ─────────────────────────────────────────────
+  Future<void> _openRegions({
+    required String from,
+    String title = '어느 지역에서 찾을까요?',
+    String body = '지역을 고르면 그곳 목록을 보여 드려요.',
+    String? locationLabel,
+    VoidCallback? onLocation,
+  }) async {
+    if (_sheetOpen) return;
+    _sheetOpen = true;
+    final RegionChoice? choice;
+    try {
+      choice = await showRegionSheet(
+        context,
+        title: title,
+        body: body,
+        locationLabel: locationLabel,
+      );
+    } finally {
+      _sheetOpen = false;
+    }
+    if (!mounted || choice == null) return;
+    final city = choice.city;
+    if (city == null) {
+      Analytics.instance.locationGuide(from: from, choice: 'my_location');
+      onLocation?.call();
+      return;
+    }
+    Analytics.instance.locationGuide(from: from, choice: 'region');
+    unawaited(ref.read(locationGuideProvider.notifier).markDone());
+    ref.read(listFilterStateProvider.notifier).state =
+        ListFilterState(selectedCity: city);
+    context.go(AppRoutes.list);
+  }
+
+  // ── 0곳일 때 ───────────────────────────────────────────────────────────────
+  Future<void> _widen() async {
+    Analytics.instance.locationGuide(from: 'zero', choice: 'widen');
+    final controller = _mapController;
+    if (controller == null) return;
+    _widened = true;
+    final camera = await controller.getCameraPosition();
+    if (!mounted) return;
+    await controller.updateCamera(
+      NCameraUpdate.scrollAndZoomTo(target: camera.target, zoom: _wideZoom),
+    );
+  }
+
+  /// 다른 탭에 다녀와 지도가 새로 만들어졌으면 넓혀서 보던 자리로 되돌린다.
+  void _restoreWidened() {
+    if (!_widened) return;
+    final searched = ref.read(mapSearchParamsProvider);
+    if (searched == null || searched.radiusKm * 1000 < _wideRadiusM) {
+      _widened = false; // 넓힌 뒤 손으로 다시 확대했다
+      return;
+    }
+    _mapController?.updateCamera(
+      NCameraUpdate.scrollAndZoomTo(
+        target: NLatLng(searched.lat, searched.lng),
+        zoom: _wideZoom,
       ),
+    );
+  }
+
+  void _retrySearch() {
+    _retrying = true;
+    ref.invalidate(mapNearbyCarWashesProvider);
+  }
+
+  void _showNearestList() {
+    Analytics.instance.locationGuide(from: 'zero', choice: 'nearest_list');
+    ref.read(listFilterStateProvider.notifier).state = const ListFilterState();
+    context.go(AppRoutes.list);
+  }
+
+  /// 지금 지도에 띄울 안내. 한 번에 하나만 보여 준다.
+  Widget? _buildGuideCard({
+    required bool askFirst,
+    required bool atMyLocation,
+    required Position? here,
+    required MapSearchParams? params,
+    required AsyncValue<List<CarWash>> nearby,
+  }) {
+    if (_selectedCarWash != null) return null;
+    if (askFirst) {
+      return GuideCard(
+        title: '어디에서 세차장을 찾을까요?',
+        body: '위치를 켜면 내 주변부터 보여 드려요.\n켜지 않아도 지역을 골라 찾을 수 있어요.',
+        primaryLabel: '내 위치로 찾기',
+        primaryIcon: Icons.my_location,
+        onPrimary: () {
+          Analytics.instance.locationGuide(from: 'first', choice: 'my_location');
+          _goToMyLocation();
+        },
+        secondaryLabel: '지역 고르기',
+        onSecondary: () => _openRegions(from: 'first'),
+      );
+    }
+    if (_showGpsCard) {
+      return GuideCard(
+        title: '현재 위치를 찾지 못했어요',
+        body: '건물 안에서는 늦을 수 있어요.',
+        primaryLabel: '다시 찾기',
+        primaryIcon: Icons.my_location,
+        onPrimary: () {
+          Analytics.instance
+              .locationGuide(from: 'unavailable', choice: 'my_location');
+          _goToMyLocation();
+        },
+        secondaryLabel: '지역 고르기',
+        onSecondary: () => _openRegions(from: 'unavailable'),
+        onClose: () => setState(() => _showGpsCard = false),
+      );
+    }
+
+    // 다 찾은 뒤에 정말 0곳일 때만 말한다. 불러오는 중이거나 실패했으면 말하지 않는다.
+    final isZero = params != null &&
+        !nearby.isLoading &&
+        !nearby.hasError &&
+        (nearby.valueOrNull?.isEmpty ?? false);
+    // 내 위치를 막 알게 돼 지도가 옮겨 가는 중이면 앞 자리의 결과다.
+    final moving =
+        here != null && !atMyLocation && !_userMovedMap && !_widened;
+    if (!isZero || moving || _zeroCardClosed) return null;
+
+    final range =
+        '${atMyLocation ? '' : '지도 중심 '}${params.radiusKm.toInt()}km 안에';
+    void close() => setState(() => _zeroCardClosed = true);
+    void regions() => _openRegions(from: 'zero');
+    if (params.radiusKm < 10) {
+      return GuideCard(
+        title: '$range 세차장이 없어요',
+        body: '조금 더 넓은 범위에서 찾아볼까요?',
+        primaryLabel: '10km까지 넓히기',
+        primaryIcon: Icons.zoom_out_map,
+        onPrimary: _widen,
+        secondaryLabel: '지역 고르기',
+        onSecondary: regions,
+        onClose: close,
+      );
+    }
+    // 위치를 모르면 목록도 가까운 순이 아니므로 지역만 고르게 한다.
+    if (here == null) {
+      return GuideCard(
+        title: '$range 세차장이 없어요',
+        body: '지역을 고르면 그곳 목록을 보여 드려요.',
+        primaryLabel: '지역 고르기',
+        primaryIcon: Icons.map_outlined,
+        onPrimary: regions,
+        onClose: close,
+      );
+    }
+    return GuideCard(
+      title: '$range 세차장이 없어요',
+      body: '내 위치에서 가까운 곳부터 볼 수 있어요.',
+      primaryLabel: '가까운 순으로 보기',
+      primaryIcon: Icons.sort,
+      onPrimary: _showNearestList,
+      secondaryLabel: '지역 고르기',
+      onSecondary: regions,
+      onClose: close,
     );
   }
 
@@ -231,11 +497,14 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     ref.listen(locationNotifierProvider, (prev, next) {
       if (next.isLoading) return;
       if (next.hasError) {
+        _isNewLocationError(next.error);
         _showLocationProblem(LocationFailure.of(next.error));
         _searchHereIfIdle();
       } else if (next.value != null) {
         _moveToCurrentPosition();
         _initSearchParams(next.value!);
+      } else {
+        _searchHereIfIdle();
       }
     });
 
@@ -243,33 +512,68 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     ref.listen(mapNearbyCarWashesProvider, (prev, next) {
       next.whenData(_updateMarkers);
       if (next.isLoading) return;
+      if (_zeroCardClosed && (next.valueOrNull?.isNotEmpty ?? false)) {
+        setState(() => _zeroCardClosed = false);
+      }
       final notify = next.hasError && (_retrying || !(prev?.hasError ?? false));
       _retrying = false;
+      if (!next.hasError) _messenger.currentState?.clearSnackBars();
       if (notify) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        _messenger.currentState?.clearSnackBars();
+        final strip = _messenger.currentState?.showSnackBar(
           SnackBar(
+            // 버튼이 있으면 기본값이 '닫을 때까지 유지'다.
+            persist: false,
             content: const Text('주변 세차장을 불러오지 못했어요'),
             action: SnackBarAction(
               label: '재시도',
-              onPressed: () {
-                _retrying = true;
-                ref.invalidate(mapNearbyCarWashesProvider);
-              },
+              onPressed: _retrySearch,
             ),
           ),
         );
+        setState(() => _failureStrip = strip);
+        strip?.closed.whenComplete(() {
+          if (mounted && identical(_failureStrip, strip)) {
+            setState(() => _failureStrip = null);
+          }
+        });
       }
     });
 
     final nearbyAsync = ref.watch(mapNearbyCarWashesProvider);
-    final isSearching = nearbyAsync.isLoading;
+    final location = ref.watch(locationNotifierProvider);
+    final isSearching = nearbyAsync.isLoading || location.isLoading;
     final selectedCarWash = _selectedCarWash;
-    final here = ref.watch(
-      locationNotifierProvider.select((v) => v.valueOrNull),
+    final here = location.valueOrNull;
+    final params = ref.watch(mapSearchParamsProvider);
+    final guideDone = ref.watch(locationGuideProvider).valueOrNull;
+    // 위치를 허용한 적도, 안내에서 고른 적도 없는 사람에게만 먼저 묻는다.
+    final askFirst = guideDone == false &&
+        !location.isLoading &&
+        !location.hasError &&
+        here == null;
+    final atMyLocation = here != null &&
+        params != null &&
+        Geolocator.distanceBetween(here.latitude, here.longitude, params.lat,
+                params.lng) <
+            1000;
+    final guideCard = _buildGuideCard(
+      askFirst: askFirst,
+      atMyLocation: atMyLocation,
+      here: here,
+      params: params,
+      nearby: nearbyAsync,
     );
-    final bottomOffset = selectedCarWash != null ? 250.0 : 100.0;
+    final cardHeight =
+        _MiniCarWashCard.heightOf(MediaQuery.of(context));
+    // 카드 아래로 네이버 로고가 보이게 띄운다.
+    final bottomOffset = selectedCarWash != null
+        ? math.max(250.0, cardHeight + 16)
+        : guideCard != null
+            ? 40.0
+            : 100.0;
 
-    return Scaffold(
+    final scaffold = Scaffold(
       body: Stack(
         children: [
           // ── 네이버 지도 ────────────────────────────────────────────────────
@@ -285,16 +589,23 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
               locationButtonEnable: false,
               consumeSymbolTapEvents: false,
             ),
+            // 지도 그림이 다 나온 뒤다. 그 그림이 화면에 올라올 틈만 더 준다.
+            onMapLoaded: () =>
+                _uncoverMapAfter(const Duration(milliseconds: 100)),
             onMapReady: (controller) {
+              // onMapReady는 지도 객체가 생겼다는 뜻일 뿐 아직 그리기 전이라 검다.
+              // 걷는 것은 onMapLoaded가 하고, 이것은 그림이 오지 않을 때의 한도다.
+              _uncoverMapAfter(const Duration(seconds: 2));
               _mapController = controller;
               _drawn = const {};
+              _restoreWidened();
               _moveToCurrentPosition();
               // 이미 위치가 있으면 즉시 초기 검색 파라미터 설정
               final location = ref.read(locationNotifierProvider);
               final pos = location.valueOrNull;
               if (pos != null) {
                 _initSearchParams(pos);
-              } else if (location.hasError) {
+              } else if (!location.isLoading) {
                 _searchHereIfIdle();
               }
               nearbyAsync.whenData(_updateMarkers);
@@ -309,6 +620,16 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
               }
             },
           ),
+
+          if (_mapCovered)
+            const Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(
+                  key: ValueKey('map_cover'),
+                  color: Color(0xFFE9EDF0),
+                ),
+              ),
+            ),
 
           // ── 상단 검색바 + 로그인 아이콘 ───────────────────────────────────
           SafeArea(
@@ -341,11 +662,15 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
                               Icon(Icons.search,
                                   color: AppTheme.primary, size: 20),
                               SizedBox(width: 8),
-                              Text(
-                                '세차장 검색',
-                                style: TextStyle(
-                                  color: AppTheme.textSecondary,
-                                  fontSize: 15,
+                              Expanded(
+                                child: Text(
+                                  '세차장 검색',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: AppTheme.textSecondary,
+                                    fontSize: 15,
+                                  ),
                                 ),
                               ),
                             ],
@@ -374,118 +699,286 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ),
 
-          // ── 주변 세차장 수 뱃지 ────────────────────────────────────────────
-          nearbyAsync.when(
-            data: (list) => Positioned(
-              left: 16,
-              bottom: bottomOffset,
-              child: AnimatedOpacity(
-                opacity: list.isNotEmpty ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 300),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primary,
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withAlpha(30),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: Text(
-                    list.length >= mapResultLimit
-                        ? '주변 ${list.length}개 이상'
-                        : '주변 ${list.length}개',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            loading: () => Positioned(
-              left: 16,
-              bottom: bottomOffset,
-              child: const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: AppTheme.primary,
-                ),
-              ),
-            ),
-            error: (_, __) => const SizedBox.shrink(),
-          ),
-
-          // ── 우하단 FAB: 현재 위치로 이동 ──────────────────────────────────
+          // ── 하단: 세차장 수 · 현재 위치 버튼 · 안내 카드 ────────────────────
           Positioned(
+            left: 16,
             right: 16,
             bottom: bottomOffset,
-            child: FloatingActionButton.small(
-              heroTag: 'location_fab',
-              backgroundColor: Colors.white,
-              foregroundColor: AppTheme.primary,
-              elevation: 4,
-              tooltip: '현재 위치로 이동',
-              onPressed: _goToMyLocation,
-              child: const Icon(Icons.my_location, size: 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.bottomLeft,
+                        // 위치를 정하기 전의 결과는 기본 자리(서울시청) 주변이라
+                        // 내 주변으로 오해하지 않게 숨긴다.
+                        child: askFirst
+                            ? const SizedBox.shrink()
+                            : location.isLoading
+                                ? const _LocatingBadge()
+                                : nearbyAsync.when(
+                                    data: (list) => list.isEmpty || params == null
+                                        ? const SizedBox.shrink()
+                                        : _CountBadge(
+                                            count: list.length,
+                                            radiusKm: params.radiusKm.toInt(),
+                                            atMyLocation: atMyLocation,
+                                          ),
+                                    loading: () => const _Searching(),
+                                    error: (_, __) => nearbyAsync.isLoading
+                                        ? const _Searching()
+                                        : _failureStrip != null
+                                            ? const SizedBox.shrink()
+                                            : _RetryBadge(onTap: _retrySearch),
+                                  ),
+                      ),
+                    ),
+                    FloatingActionButton.small(
+                      heroTag: 'location_fab',
+                      backgroundColor: Colors.white,
+                      foregroundColor: AppTheme.primary,
+                      elevation: 4,
+                      tooltip: '현재 위치로 이동',
+                      onPressed: _goToMyLocation,
+                      child: const Icon(Icons.my_location, size: 20),
+                    ),
+                  ],
+                ),
+                if (guideCard != null) ...[
+                  const SizedBox(height: 4),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+                    ),
+                    child: guideCard,
+                  ),
+                ],
+              ],
             ),
           ),
 
           // ── 선택된 세차장 미니 카드 ────────────────────────────────────────
           if (selectedCarWash != null)
-            DraggableScrollableSheet(
-              initialChildSize: 0.22,
-              minChildSize: 0.12,
-              maxChildSize: 0.45,
-              snap: true,
-              snapSizes: const [0.22, 0.45],
-              builder: (ctx, scrollController) {
-                return Container(
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius:
-                        BorderRadius.vertical(top: Radius.circular(20)),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black12,
-                        blurRadius: 12,
-                        offset: Offset(0, -2),
-                      ),
-                    ],
-                  ),
-                  child: SingleChildScrollView(
-                    controller: scrollController,
-                    child: _MiniCarWashCard(
-                      carWash: selectedCarWash,
-                      // 서버가 준 거리는 지도 중심에서 잰 값이라 쓰지 않는다.
-                      distanceM: here == null
-                          ? null
-                          : Geolocator.distanceBetween(
-                              here.latitude,
-                              here.longitude,
-                              selectedCarWash.lat,
-                              selectedCarWash.lng,
-                            ),
-                      onTap: () =>
-                          context.push('/detail/${selectedCarWash.id}'),
-                      onClose: () =>
-                          setState(() => _selectedCarWash = null),
+            LayoutBuilder(builder: (context, box) {
+              // 글자를 키우면 '상세 보기'까지 보이도록 처음 높이도 키운다.
+              final initial = (cardHeight / box.maxHeight).clamp(0.22, 0.9);
+              final expanded = math.max(0.45, initial);
+              return DraggableScrollableSheet(
+                key: ValueKey(initial),
+                initialChildSize: initial,
+                minChildSize: 0.12,
+                maxChildSize: expanded,
+                snap: true,
+                snapSizes: [initial, if (expanded > initial) expanded],
+                builder: (ctx, scrollController) {
+                  return Container(
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      borderRadius:
+                          BorderRadius.vertical(top: Radius.circular(20)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black12,
+                          blurRadius: 12,
+                          offset: Offset(0, -2),
+                        ),
+                      ],
                     ),
-                  ),
-                );
-              },
-            ),
+                    child: SingleChildScrollView(
+                      controller: scrollController,
+                      child: _MiniCarWashCard(
+                        carWash: selectedCarWash,
+                        // 서버가 준 거리는 지도 중심에서 잰 값이라 쓰지 않는다.
+                        distanceM: here == null
+                            ? null
+                            : Geolocator.distanceBetween(
+                                here.latitude,
+                                here.longitude,
+                                selectedCarWash.lat,
+                                selectedCarWash.lng,
+                              ),
+                        onTap: () =>
+                            context.push('/detail/${selectedCarWash.id}'),
+                        onClose: () =>
+                            setState(() => _selectedCarWash = null),
+                      ),
+                    ),
+                  );
+                },
+              );
+            }),
         ],
+      ),
+    );
+    // 지도에는 상단 바가 없어, 다른 탭의 흰 상태 표시줄 글자가 남지 않게 정한다.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+      ),
+      child: ScaffoldMessenger(key: _messenger, child: scaffold),
+    );
+  }
+}
+
+// ── 주변 세차장을 찾는 중 ──────────────────────────────────────────────────────
+class _Searching extends StatelessWidget {
+  const _Searching();
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: AppTheme.primary,
+        ),
+      );
+}
+
+// ── 실패 띠가 닫힌 뒤에도 남는 다시 시도 표시 ──────────────────────────────────
+class _RetryBadge extends StatelessWidget {
+  const _RetryBadge({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Card(
+        elevation: 6,
+        clipBehavior: Clip.antiAlias,
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.refresh, size: 18, color: AppTheme.primary),
+                    SizedBox(width: 8),
+                    Flexible(
+                      child: Text.rich(
+                        TextSpan(
+                          text: '불러오지 못했어요  ',
+                          style: TextStyle(color: AppTheme.textSecondary),
+                          children: [
+                            TextSpan(
+                              text: '다시 시도',
+                              style: TextStyle(
+                                color: AppTheme.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                        style: TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ── 위치를 찾는 중 ─────────────────────────────────────────────────────────────
+class _LocatingBadge extends StatelessWidget {
+  const _LocatingBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withAlpha(30),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: AppTheme.primary,
+              ),
+            ),
+            SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                '내 위치를 찾고 있어요',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── 세차장 수 배지 ─────────────────────────────────────────────────────────────
+class _CountBadge extends StatelessWidget {
+  const _CountBadge({
+    required this.count,
+    required this.radiusKm,
+    required this.atMyLocation,
+  });
+
+  final int count;
+  final int radiusKm;
+
+  /// 내 위치 주변의 수인지. 아니면 지도 중심 기준임을 밝힌다.
+  final bool atMyLocation;
+
+  @override
+  Widget build(BuildContext context) {
+    final more = count >= mapResultLimit ? ' 이상' : '';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppTheme.primary,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withAlpha(30),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Text(
+        '${atMyLocation ? '반경' : '지도 중심'} ${radiusKm}km · $count곳$more',
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
       ),
     );
   }
@@ -506,6 +999,18 @@ class _MiniCarWashCard extends StatelessWidget {
   final double? distanceM;
   final VoidCallback onTap;
   final VoidCallback onClose;
+
+  /// 손잡이부터 '상세 보기'까지 모두 보이는 높이(어림값).
+  static double heightOf(MediaQueryData media) {
+    final scaler = media.textScaler;
+    double line(double size) => scaler.scale(size) * 1.5;
+    // 글자가 크거나 화면이 좁으면 거리와 기준일이 두 줄로 나뉜다.
+    final twoLines = scaler.scale(10) > 13 || media.size.width < 350;
+    final badge = twoLines ? line(10) + 8 : 0;
+    final info = line(16) + 4 + line(12) + 6 + line(12) + 4 + badge;
+    final button = math.max(48.0, line(16) + 16);
+    return 32 + math.max(64.0, info) + 12 + button + 12;
+  }
 
   String _formatDistance(double m) {
     if (m < 1000) return '${m.toInt()}m';
@@ -580,25 +1085,31 @@ class _MiniCarWashCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       const SizedBox(height: 6),
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          if (distanceM != null) ...[
-                            const Icon(
-                              Icons.place,
-                              size: 13,
-                              color: AppTheme.primary,
+                          if (distanceM != null)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.place,
+                                  size: 13,
+                                  color: AppTheme.primary,
+                                ),
+                                const SizedBox(width: 2),
+                                Text(
+                                  _formatDistance(distanceM!),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 2),
-                            Text(
-                              _formatDistance(distanceM!),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppTheme.primary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
                           const DataReleaseBadge(),
                         ],
                       ),
@@ -639,8 +1150,8 @@ class _AuthButton extends ConsumerWidget {
     final isSignedIn = ref.watch(isSignedInProvider);
 
     return Container(
-      width: 44,
-      height: 44,
+      width: 48,
+      height: 48,
       decoration: BoxDecoration(
         color: Colors.white,
         shape: BoxShape.circle,
