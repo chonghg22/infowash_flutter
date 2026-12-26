@@ -43,7 +43,7 @@ class MainShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final currentIndex = _currentIndex(context);
-    final tabs = AppConstants.bottomNavTabs;
+    const tabs = AppConstants.bottomNavTabs;
 
     return Scaffold(
       body: child,

@@ -52,6 +52,11 @@ class CarWash with _$CarWash {
       _$CarWashFromJson(json);
 }
 
+extension CarWashStatus on CarWash {
+  /// 지도·목록에 나오는 곳인지. 폐업·제외된 곳은 즐겨찾기나 링크로만 열린다.
+  bool get isListed => status == 'ACTIVE';
+}
+
 extension CarWashFacilities on CarWash {
   /// 편의시설 정보가 하나라도 있는지(전부 false면 상세에서 칸을 숨긴다)
   bool get hasAnyFacility =>

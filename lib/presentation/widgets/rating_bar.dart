@@ -44,7 +44,8 @@ class InteractiveRatingBar extends StatefulWidget {
     required this.onRatingChanged,
     this.size = 32,
     this.color = AppTheme.starColor,
-    this.allowHalfRating = true,
+    this.allowHalfRating = false,
+    this.semanticLabel,
   });
 
   final double initialRating;
@@ -52,6 +53,7 @@ class InteractiveRatingBar extends StatefulWidget {
   final double size;
   final Color color;
   final bool allowHalfRating;
+  final String? semanticLabel;
 
   @override
   State<InteractiveRatingBar> createState() => _InteractiveRatingBarState();
@@ -70,7 +72,7 @@ class _InteractiveRatingBarState extends State<InteractiveRatingBar> {
     final box = context.findRenderObject() as RenderBox;
     final localX = box.globalToLocal(details.globalPosition).dx;
     final starWidth = box.size.width / 5;
-    final starIndex = (localX / starWidth).floor();
+    final starIndex = (localX / starWidth).floor().clamp(0, 4);
     final starLocalX = localX - starIndex * starWidth;
 
     double newRating;
@@ -80,32 +82,53 @@ class _InteractiveRatingBarState extends State<InteractiveRatingBar> {
       newRating = starIndex + 1.0;
     }
 
-    setState(() => _currentRating = newRating);
-    widget.onRatingChanged(newRating);
+    _select(newRating);
   }
+
+  void _select(double rating) {
+    setState(() => _currentRating = rating);
+    widget.onRatingChanged(rating);
+  }
+
+  static String _spoken(double rating) =>
+      rating == 0 ? '선택 안 함' : '5점 중 ${rating.round()}점';
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTapUp: (details) => _onTap(0, details, context),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: List.generate(5, (index) {
-          final filled = index + 1 <= _currentRating;
-          final half = !filled && index + 0.5 <= _currentRating;
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Icon(
-              filled
-                  ? Icons.star
-                  : half
-                      ? Icons.star_half
-                      : Icons.star_outline,
-              size: widget.size,
-              color: (filled || half) ? widget.color : Colors.grey.shade300,
-            ),
-          );
-        }),
+    // 화면 읽기에서는 올리기·내리기로 점수를 고른다.
+    final next = (_currentRating + 1).clamp(1.0, 5.0);
+    final previous = (_currentRating - 1).clamp(1.0, 5.0);
+    return Semantics(
+      slider: true,
+      label: widget.semanticLabel,
+      value: _spoken(_currentRating),
+      increasedValue: _spoken(next),
+      decreasedValue: _spoken(previous),
+      onIncrease: () => _select(next),
+      onDecrease: () => _select(previous),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (details) => _onTap(0, details, context),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: List.generate(5, (index) {
+            final filled = index + 1 <= _currentRating;
+            final half = !filled && index + 0.5 <= _currentRating;
+            return Padding(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 2, vertical: 8),
+              child: Icon(
+                filled
+                    ? Icons.star
+                    : half
+                        ? Icons.star_half
+                        : Icons.star_outline,
+                size: widget.size,
+                color: (filled || half) ? widget.color : Colors.grey.shade300,
+              ),
+            );
+          }),
+        ),
       ),
     );
   }

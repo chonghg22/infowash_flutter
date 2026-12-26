@@ -1,0 +1,75 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_naver_map/flutter_naver_map.dart';
+
+/// 네이버 지도 대신 쓰는 가짜 지도. 카메라와 마커만 흉내 낸다.
+class FakeMap {
+  final controller = FakeMapController();
+  void Function(NaverMapController)? _onMapReady;
+  void Function(NCameraUpdateReason, bool)? _onCameraChange;
+  VoidCallback? _onCameraIdle;
+
+  Widget build({
+    required NaverMapViewOptions options,
+    required void Function(NaverMapController) onMapReady,
+    required void Function(NCameraUpdateReason, bool) onCameraChange,
+    required VoidCallback onCameraIdle,
+    required VoidCallback onMapTapped,
+  }) {
+    _onMapReady = onMapReady;
+    _onCameraChange = onCameraChange;
+    _onCameraIdle = onCameraIdle;
+    return const SizedBox.expand();
+  }
+
+  void ready() => _onMapReady!(controller);
+
+  /// 사용자가 손으로 지도를 옮긴 상황.
+  void drag(double lat, double lng, {double zoom = 14}) {
+    controller.position = NCameraPosition(target: NLatLng(lat, lng), zoom: zoom);
+    _onCameraChange!(NCameraUpdateReason.gesture, false);
+    _onCameraIdle!();
+  }
+
+  void idle() => _onCameraIdle!();
+}
+
+class FakeMapController implements NaverMapController {
+  NCameraPosition position =
+      const NCameraPosition(target: NLatLng(37.5665, 126.978), zoom: 12);
+
+  /// 값이 있으면 [getCameraPosition] 응답을 이 시점까지 미룬다.
+  Completer<void>? hold;
+  int cameraUpdates = 0;
+  int markerDraws = 0;
+  Set<NAddableOverlay> overlays = {};
+
+  @override
+  Future<NCameraPosition> getCameraPosition() async {
+    await hold?.future;
+    return position;
+  }
+
+  @override
+  Future<bool> updateCamera(NCameraUpdate update) async {
+    cameraUpdates++;
+    return false;
+  }
+
+  @override
+  Future<void> clearOverlays({NOverlayType? type}) async => overlays = {};
+
+  @override
+  Future<void> addOverlayAll(Set<NAddableOverlay> added) async {
+    markerDraws++;
+    overlays = {...overlays, ...added};
+  }
+
+  @override
+  void dispose() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+}

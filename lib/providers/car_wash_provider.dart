@@ -44,7 +44,7 @@ final carWashListProvider =
     FutureProvider.autoDispose.family<List<CarWash>, String?>((ref, query) async {
   try {
     final repo = ref.watch(carWashRepositoryProvider);
-    return repo.fetchList(searchQuery: query);
+    return await repo.fetchList(searchQuery: query);
   } catch (e, st) {
     debugPrint('[carWashListProvider] error: $e\n$st');
     return [];
@@ -65,11 +65,17 @@ final mapSearchParamsProvider = StateProvider<MapSearchParams?>(
   (ref) => null,
 );
 
+/// 지도에서 한 번에 받는 최대 수. 이만큼 왔으면 주변에 더 있을 수 있다.
+const mapResultLimit = 20;
+
 // ── 지도 중심 기반 주변 세차장 검색 (RPC + 캐싱) ──────────────────────────────
 class _MapNearbyNotifier extends AsyncNotifier<List<CarWash>> {
   List<CarWash>? _cache;
   double? _cacheLat;
   double? _cacheLng;
+
+  /// 가장 최근 검색 번호. 늦게 끝난 이전 검색이 새 결과를 덮지 못하게 한다.
+  int _latest = 0;
 
   bool _isSameLocation(double lat, double lng) {
     if (_cacheLat == null || _cacheLng == null) return false;
@@ -79,32 +85,31 @@ class _MapNearbyNotifier extends AsyncNotifier<List<CarWash>> {
   @override
   Future<List<CarWash>> build() async {
     final params = ref.watch(mapSearchParamsProvider);
+    final request = ++_latest;
     if (params == null) return _cache ?? [];
 
     if (_cache != null && _isSameLocation(params.lat, params.lng)) {
       // 캐시 즉시 반환 후 백그라운드에서 업데이트
       Future.delayed(Duration.zero, () async {
         try {
-          final fresh =
-              await _doFetch(params.lat, params.lng, params.radiusKm);
-          state = AsyncData(fresh);
+          final fresh = await _doFetch(request, params);
+          if (request == _latest) state = AsyncData(fresh);
         } catch (_) {}
       });
       return _cache!;
     }
 
-    return _doFetch(params.lat, params.lng, params.radiusKm);
+    return _doFetch(request, params);
   }
 
-  Future<List<CarWash>> _doFetch(
-      double lat, double lng, double radiusKm) async {
+  Future<List<CarWash>> _doFetch(int request, MapSearchParams params) async {
     final response = await Supabase.instance.client
         .schema('infowash')
         .rpc('get_nearby_car_washes', params: {
-      'user_lat': lat,
-      'user_lng': lng,
-      'radius_km': radiusKm,
-      'max_limit': 20,
+      'user_lat': params.lat,
+      'user_lng': params.lng,
+      'radius_km': params.radiusKm,
+      'max_limit': mapResultLimit,
     });
 
     final data = response as List<dynamic>;
@@ -112,10 +117,11 @@ class _MapNearbyNotifier extends AsyncNotifier<List<CarWash>> {
         .map((e) => CarWash.fromJson(e as Map<String, dynamic>))
         .toList();
 
+    if (request != _latest) return result;
     Analytics.instance.mapResults(result.length);
     _cache = result;
-    _cacheLat = lat;
-    _cacheLng = lng;
+    _cacheLat = params.lat;
+    _cacheLng = params.lng;
     debugPrint('[mapNearbyCarWashesProvider] fetched ${result.length}개');
     return result;
   }
