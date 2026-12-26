@@ -138,6 +138,21 @@ void main() {
     expect(map.controller.cameraUpdates, 0);
   });
 
+  testWidgets('지도를 옮긴 뒤 현재 위치 버튼을 누르면 내 위치로 돌아온다', (tester) async {
+    await tester.runAsync(FakeBackend.start);
+    _Gps();
+    final map = FakeMap();
+    await pumpApp(tester, location: home, base: home, map: map);
+    map.ready();
+    await settle(tester);
+    final before = map.controller.cameraUpdates;
+    map.drag(35.1, 129.0);
+    await settle(tester);
+    await tester.tap(find.byTooltip('현재 위치로 이동'));
+    await settle(tester);
+    expect(map.controller.cameraUpdates, before + 1);
+  });
+
   testWidgets('다시 시도도 실패하면 다시 알린다', (tester) async {
     final backend = (await tester.runAsync(FakeBackend.start))!;
     _Gps();

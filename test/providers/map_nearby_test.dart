@@ -44,4 +44,41 @@ void main() {
     await settle();
     expect(container.read(mapNearbyCarWashesProvider).value!.single.id, 'b');
   });
+
+  test('늦게 끝난 이전 검색이 새 위치의 캐시를 바꾸지 않는다', () async {
+    final backend = await FakeBackend.start();
+    final slowA = Completer<http.Response>();
+    final slowB = Completer<http.Response>();
+    var callsAtB = 0;
+    backend.on('/rpc/get_nearby_car_washes', (req) {
+      final lat = (jsonDecode(req.body) as Map)['user_lat'] as num;
+      if (lat > 37) return slowA.future;
+      callsAtB++;
+      return callsAtB == 1
+          ? jsonResponse([carWashRow('b', lat: 36)])
+          : slowB.future;
+    });
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.listen(mapNearbyCarWashesProvider, (_, __) {});
+    void moveTo(double lat) => container
+        .read(mapSearchParamsProvider.notifier)
+        .state = (lat: lat, lng: 127, radiusKm: 5);
+
+    moveTo(37.5);
+    await settle();
+    moveTo(36);
+    await settle();
+    slowA.complete(jsonResponse([carWashRow('a')]));
+    await settle();
+
+    // 새 위치 바로 옆: 캐시가 그대로면 기다리지 않고 바로 보여 준다.
+    moveTo(36.001);
+    await settle();
+    final state = container.read(mapNearbyCarWashesProvider);
+    expect(state.isLoading, isFalse);
+    expect(state.value!.single.id, 'b');
+    slowB.complete(jsonResponse([]));
+    await settle();
+  });
 }
