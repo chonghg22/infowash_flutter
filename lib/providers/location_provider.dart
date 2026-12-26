@@ -75,6 +75,9 @@ class LocationNotifier extends AsyncNotifier<Position?> {
   static bool _isGranted(LocationPermission p) =>
       p == LocationPermission.always || p == LocationPermission.whileInUse;
 
+  /// 화면에 이미 알린 오류. 홈 화면은 탭을 옮기면 새로 만들어지므로 여기에 둔다.
+  Object? shownError;
+
   Future<void>? _refreshing;
 
   /// 위치 새로고침. 이미 하는 중이면 그 결과를 기다린다.
@@ -87,14 +90,47 @@ class LocationNotifier extends AsyncNotifier<Position?> {
     state = await AsyncValue.guard(() => _fetch(ask: ask));
   }
 
-  /// 길찾기 출발지로 쓸 위치. 앱을 켠 뒤 이동했을 수 있어 휴대폰이 아는
-  /// 최근 위치를 먼저 쓴다. 권한이 없거나 위치를 모르면 null.
-  Future<Position?> forDirections() async {
+  /// 길찾기 출발지로 쓸 수 있는 위치의 나이. 이보다 오래됐으면 이미 이동했을 수 있다.
+  static const _maxOriginAge = Duration(minutes: 2);
+
+  /// 휴대폰이 아는 위치와 앱이 받아 둔 위치 중 더 최근 것.
+  /// 권한이 없거나 둘 다 오래됐으면 null.
+  Future<Position?> recentPosition() async {
     try {
       if (!_isGranted(await Geolocator.checkPermission())) return null;
-      return await Geolocator.getLastKnownPosition() ?? state.valueOrNull;
+      Position? latest = state.valueOrNull;
+      final known = await Geolocator.getLastKnownPosition();
+      if (known != null &&
+          (latest == null || known.timestamp.isAfter(latest.timestamp))) {
+        latest = known;
+      }
+      if (latest == null) return null;
+      final age = DateTime.now().difference(latest.timestamp);
+      return age <= _maxOriginAge ? latest : null;
     } catch (_) {
-      return state.valueOrNull;
+      return null;
+    }
+  }
+
+  /// 권한을 묻거나 설정을 열지 않고 위치를 새로 받을 수 있는지.
+  Future<bool> canLocate() async {
+    try {
+      return _isGranted(await Geolocator.checkPermission()) &&
+          await Geolocator.isLocationServiceEnabled();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 길찾기 출발지로 쓸 위치를 짧게 새로 받는다. 못 받으면 null.
+  Future<Position?> freshPosition() async {
+    try {
+      return await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 3),
+      );
+    } catch (_) {
+      return null;
     }
   }
 }

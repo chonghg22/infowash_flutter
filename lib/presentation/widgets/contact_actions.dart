@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -34,11 +35,10 @@ Future<void> openDirections(
   CarWash carWash,
 ) async {
   final messenger = ScaffoldMessenger.of(context);
-  final from =
-      await ref.read(locationNotifierProvider.notifier).forDirections();
+  final location = ref.read(locationNotifierProvider.notifier);
   final apps = [
     for (final app in MapApp.values)
-      if (await _isInstalled(app.uri(carWash, from: from))) app,
+      if (await _isInstalled(app.uri(carWash))) app,
   ];
   final prefs = await SharedPreferences.getInstance();
 
@@ -50,6 +50,18 @@ Future<void> openDirections(
     if (!context.mounted) return;
     app = await _pickMapApp(context, carWash, apps, last);
     if (app == null) return;
+  }
+
+  // 출발 위치는 카카오맵 앱에만 보낸다.
+  Position? from;
+  if (app == MapApp.kakao) {
+    if (_findingOrigin) return; // 확인하는 사이 또 누른 경우
+    _findingOrigin = true;
+    try {
+      from = await _findOrigin(location, messenger);
+    } finally {
+      _findingOrigin = false;
+    }
   }
 
   Analytics.instance
@@ -67,6 +79,23 @@ Future<void> openDirections(
     debugPrint('길찾기 열기 실패: ${e.runtimeType}');
   }
   messenger.showSnackBar(const SnackBar(content: Text('지도를 열 수 없어요')));
+}
+
+bool _findingOrigin = false;
+
+/// 최근 위치가 없으면 짧게 새로 찾는다. 그래도 없으면 null(도착지만 표시).
+Future<Position?> _findOrigin(
+  LocationNotifier location,
+  ScaffoldMessengerState messenger,
+) async {
+  final recent = await location.recentPosition();
+  if (recent != null || !await location.canLocate()) return recent;
+  messenger
+    ..removeCurrentSnackBar()
+    ..showSnackBar(const SnackBar(content: Text('출발 위치를 확인하고 있어요')));
+  final fresh = await location.freshPosition();
+  messenger.hideCurrentSnackBar();
+  return fresh;
 }
 
 Future<bool> _isInstalled(Uri uri) async {
