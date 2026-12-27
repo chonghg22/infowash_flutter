@@ -284,6 +284,52 @@ class SqlIntegrationTest(unittest.TestCase):
         self.assertEqual(q("select count(*) from infowash.car_wash where status='MERGED'"), "0")
         self.assertEqual(q("select count(*) from information_schema.tables where table_schema='infowash_backup'"), "0")
 
+    def test_dedupe_backup_has_no_user_data_and_restores(self):
+        """복사본에는 이용자 열이 없고, pipeline/README.md 의 최후 수단 SQL 로 병합 전 상태가 된다."""
+        keep, drop = "00000000-0000-0000-0000-0000000000a1", "00000000-0000-0000-0000-0000000000a2"
+        u1, u2, gone = (f"00000000-0000-0000-0000-0000000000b{i}" for i in (1, 2, 3))
+        q("truncate auth.users")
+        q(f"insert into auth.users values ('{u1}'), ('{u2}'), ('{gone}')")
+        q(f"insert into infowash.car_wash (id,name,address,lat,lng,source,external_id,kakao_id) values "
+          f"('{keep}','가셀프','x',37.5,127,'PUBLIC','A',null),('{drop}','가셀프','x',37.5,127,'KAKAO',null,'k1')")
+        q(f"insert into infowash.review (car_wash_id, user_id, content) values ('{drop}', '{u1}', '비밀글'), ('{keep}', '{u2}', '비밀글')")
+        q(f"insert into infowash.report (car_wash_id, user_id, type, data) values ('{drop}', '{u1}', 'UPDATE', '{{\"a\": 1}}')")
+        # u1 과 gone 은 양쪽을 즐겨찾기(병합이 drop 쪽을 지움), u2 는 drop 만(keep 으로 옮김)
+        q(f"insert into infowash.favorite (user_id, car_wash_id) values ('{u1}','{keep}'), ('{u1}','{drop}'), "
+          f"('{gone}','{keep}'), ('{gone}','{drop}'), ('{u2}','{drop}')")
+        state = ("select json_build_array("
+                 "(select json_agg(r order by id) from infowash.review r), (select json_agg(r order by id) from infowash.report r), "
+                 "(select json_agg(f order by id) from infowash.favorite f), "
+                 "(select json_agg(to_jsonb(c) - 'updated_at' order by id) from infowash.car_wash c))")
+        q("drop schema if exists infowash_backup cascade")
+        path = os.path.join(tempfile.mkdtemp(), "dedupe.sql")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(dedupe_apply_sql([dict(keep_id=keep, drop_id=drop)], batch="b-1", backup_suffix="b_1"))
+        before = json.loads(q(state))
+        psql(file=path)
+        self.assertEqual(q("select string_agg(table_name || '.' || column_name, ',' order by table_name, ordinal_position) "
+                           "from information_schema.columns where table_schema = 'infowash_backup' and table_name <> 'car_wash_b_1'"),
+                         "favorite_b_1.id,favorite_b_1.car_wash_id,report_b_1.id,report_b_1.car_wash_id,"
+                         "review_b_1.id,review_b_1.car_wash_id")
+        self.assertEqual(q("select count(*) from infowash.favorite"), "3")
+
+        # 그 사이 gone 이 계정을 삭제하고, 새 리뷰가 달린다
+        q(f"delete from infowash.favorite where user_id = '{gone}'")
+        q(f"delete from auth.users where id = '{gone}'")
+        new = q(f"insert into infowash.review (car_wash_id, user_id, content) values ('{keep}', '{u2}', '병합 뒤') returning id")
+        with open(os.path.join(ROOT, "pipeline/README.md"), encoding="utf-8") as f:
+            sql = f.read().split("## 중복 병합 되돌리기")[1].split("```sql")[1].split("```")[0]
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(sql.replace(":suffix", "b_1").replace(":batch", "b-1"))
+        psql(file=path)
+        after = json.loads(q(state))
+        self.assertEqual([r for r in after[0] if r["id"] != new], before[0])
+        self.assertEqual([r["car_wash_id"] for r in after[0] if r["id"] == new], [keep])
+        self.assertEqual(after[1], before[1])
+        self.assertEqual(after[2], [f for f in before[2] if f["user_id"] != gone])
+        self.assertEqual(after[3], before[3])
+        self.assertEqual(q("select count(*) from infowash.car_wash_merge_log where unmerged_at is null"), "0")
+
     def test_status_constraint(self):
         with self.assertRaises(subprocess.CalledProcessError):
             q("insert into infowash.car_wash (name,address,lat,lng,status) values ('x','x',37,127,'BOGUS')")

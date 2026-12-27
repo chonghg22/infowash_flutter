@@ -13,7 +13,7 @@
 
 ## 적용 순서(오너 승인 후)
 1. 마이그레이션 `supabase/migrations/20261202000000_carwash_merge_fix.sql` 적용(함수·병합 기록 테이블만, 데이터 변화 없음).
-2. (권장) 로컬 백업: car_wash·review·favorite·report 를 JSON 으로 `C:\Users\chong\.secrets\infowash-db-backups\<날짜>-pre-dedupe\` 에.
+2. (권장) 로컬 백업: car_wash 만 JSON 으로 `C:\Users\chong\.secrets\infowash-db-backups\<날짜>-pre-dedupe\` 에. 이용자 자료(review·favorite·report)는 로컬에 복사하지 않는다.
 3. 적용 직전 다시 `export` → `prep-dedupe --tier1` 을 돌려 `apply.sql` 이 이 폴더와 같은지 확인(DB 가 바뀌었으면 새로 생성).
 4. `apply.sql` 실행. 한 트랜잭션:
    - `infowash_backup.{car_wash,review,favorite,report}_dedupe_2026_12_tier1` 에 직전 전체 복사(이미 있으면 실패 → 두 번 적용 방지)
@@ -26,7 +26,7 @@
 - 보통: `rollback.sql` — 이 batch 의 병합을 나중 것부터 `unmerge_car_wash(drop)` 로 하나씩 되돌린다.
   리뷰·즐겨찾기·제보는 원래 세차장으로, drop 은 ACTIVE·kakao_id 복원, keep 은 병합이 채운 칸만 원래 값으로
   (그 사이 다른 값으로 바뀐 칸은 보존). 한 쌍만 되돌릴 때는 `select infowash.unmerge_car_wash('<drop_id>');`
-- 최후 수단(병합 기록이 꼬였을 때): 백업 테이블에서 복원.
+- 최후 수단(병합 기록이 꼬였을 때): 백업 테이블에서 복원. review·report 복사본은 `id` 와 `car_wash_id` 만 쓰므로 다른 열은 없어도 된다.
   ```sql
   begin;
   -- 병합 뒤 생긴 리뷰·즐겨찾기·제보는 남기고, 병합이 옮긴 것만 원래 car_wash_id 로
@@ -58,4 +58,5 @@
 ## 파일
 - `tier1_pairs.csv` 1차 171쌍(keep/drop id·상호·주소·전화·거리·근거)
 - `hold_pairs.csv` high 중 보류 67쌍(`hold_reason`)
-- `apply.sql` / `rollback.sql`
+- `apply.sql` / `rollback.sql` 2026-12 에 만든 그대로 둔 파일이다. 지금 생성기는 review·favorite·report 를 `id` 와 `car_wash_id` 만 복사하므로,
+  새 병합에는 이 파일을 다시 쓰지 말고 새로 만든다. 새 병합의 되돌리기는 `pipeline/README.md` 를 따른다.

@@ -627,7 +627,9 @@ class Tier1Test(unittest.TestCase):
         self.assertEqual((review["tier"], review["hold_reason"]), ("보류", "high 아님"))
         sql = dedupe_apply_sql([p for p in classify_tier1(pairs, ex) if p["tier"] == "1차"],
                                batch="b1", backup_suffix="b1")
-        self.assertIn("create table infowash_backup.review_b1", sql)
+        self.assertIn("create table infowash_backup.car_wash_b1 as select * from infowash.car_wash;", sql)
+        for t in ("review", "favorite", "report"):  # 이용자의 글과 계정 식별값은 복사하지 않는다
+            self.assertIn(f"create table infowash_backup.{t}_b1 as select id, car_wash_id from infowash.{t};", sql)
         self.assertIn("if v <> 3 then", sql)
         with self.assertRaises(ValueError):
             dedupe_apply_sql([], batch="b", backup_suffix="b")
