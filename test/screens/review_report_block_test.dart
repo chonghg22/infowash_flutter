@@ -485,6 +485,86 @@ void main() {
       expect(find.text('리뷰를 불러오지 못했어요'), findsNothing);
     });
 
+    /// [failAt]번째 요청만 실패한다.
+    void pagesFailingAt(
+      FakeBackend backend,
+      List<Map<String, dynamic>> all,
+      int failAt,
+    ) {
+      var n = 0;
+      backend.on('/review', (req) {
+        if (++n == failAt) throw http.ClientException('offline', req.url);
+        final q = req.url.queryParameters;
+        return jsonResponse(all
+            .skip(int.parse(q['offset'] ?? '0'))
+            .take(int.parse(q['limit']!))
+            .toList());
+      });
+    }
+
+    List<String?> offsets(FakeBackend backend) => [
+          for (final r in backend.to('/review'))
+            r.url.queryParameters['offset'] ?? '0',
+        ];
+
+    testWidgets('처음 열 때 둘째 묶음을 못 받아도 받은 리뷰는 보여 준다', (tester) async {
+      final backend = await open(
+        tester,
+        size: const Size(411, 2400),
+        prefs: blockedA,
+        setUp: (b) => pagesFailingAt(b, many(18, 10), 2),
+      );
+      expect(backend.to('/review'), hasLength(2));
+      expect(find.textContaining('의 글'), findsNWidgets(2));
+      expect(find.text('차단한 작성자의 리뷰 18개를 숨겼어요'), findsOneWidget);
+      expect(find.text('리뷰를 불러오지 못했어요'), findsNothing);
+    });
+
+    testWidgets('첫 묶음부터 못 받으면 실패를 알리고 다시 받을 수 있다', (tester) async {
+      await open(
+        tester,
+        size: const Size(411, 2400),
+        setUp: (b) => pagesFailingAt(b, many(0, 3), 1),
+      );
+      expect(find.text('리뷰를 불러오지 못했어요'), findsOneWidget);
+      await tester.tap(find.text('다시 시도'));
+      await settle(tester);
+      expect(find.textContaining('의 글'), findsNWidgets(3));
+    });
+
+    testWidgets('더 받다가 끊겨도 받은 묶음을 버리지 않고 그다음부터 이어 받는다', (tester) async {
+      final backend = await open(
+        tester,
+        size: const Size(411, 2400),
+        // 38개가 작성자A, 그다음은 다른 사람. 셋째 묶음을 받다가 끊긴다.
+        setUp: (b) => pagesFailingAt(b, many(38, 10), 3),
+      );
+      await tester.tap(menuOf('작성자A').first);
+      await settle(tester, 4);
+      await tester.tap(find.text('작성자 차단'));
+      await settle(tester);
+      await tester.tap(find.text('차단'));
+      await settle(tester);
+      expect(offsets(backend), ['0', '20', '40']);
+      expect(find.text('차단한 작성자의 리뷰 38개를 숨겼어요'), findsOneWidget);
+      expect(find.textContaining('의 글'), findsNWidgets(2));
+
+      // 차단 목록이 다시 바뀌면 못 받은 묶음부터 받는다.
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(DetailScreen)),
+      );
+      await tester.runAsync(
+        () => container
+            .read(blockListProvider.notifier)
+            .block(const BlockedUser(id: 'someone', nickname: '작성자C')),
+      );
+      await settle(tester);
+      expect(offsets(backend), ['0', '20', '40', '40']);
+      for (var i = 0; i < 5; i++) {
+        expect(find.text('작성자$i의 글'), findsOneWidget);
+      }
+    });
+
     testWidgets('저장하지 못하면 숨기지 않고 알린다', (tester) async {
       await open(
         tester,
