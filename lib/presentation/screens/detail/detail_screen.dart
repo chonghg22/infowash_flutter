@@ -10,7 +10,9 @@ import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/car_wash.dart';
 import '../../../data/models/review.dart';
+import '../../../data/repositories/review_repository.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../providers/block_provider.dart';
 import '../../../providers/car_wash_provider.dart';
 import '../../../providers/detail_provider.dart';
 import '../../../providers/favorite_provider.dart';
@@ -18,6 +20,7 @@ import '../auth/login_screen.dart';
 import '../report/report_screen.dart';
 import '../../widgets/contact_actions.dart';
 import '../../widgets/data_release_badge.dart';
+import '../../widgets/review_report_sheet.dart';
 
 class DetailScreen extends ConsumerStatefulWidget {
   const DetailScreen({super.key, required this.id});
@@ -75,6 +78,59 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     open();
   }
 
+  void _notify(String message) => ScaffoldMessenger.of(context)
+    ..removeCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+
+  Future<void> _reportReview(Review review, ReviewReportTarget target) async {
+    if (!ref.read(isSignedInProvider)) {
+      // onLoginSuccess에서 창을 열면 로그인 창이 그 아래에 남으므로 닫힌 뒤에 연다.
+      await showLoginBottomSheet(context, message: reviewReportLoginMessage);
+      if (!mounted) return;
+      final userId = ref.read(currentUserProvider)?.id;
+      if (userId == null) return;
+      if (userId == review.userId) {
+        _notify(ownReviewMessage);
+        return;
+      }
+    }
+    await showReviewReportSheet(context, review: review, target: target);
+  }
+
+  Future<void> _blockAuthor(Review review) async {
+    final nickname = review.userNickname ?? '익명';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('이 작성자를 차단할까요?'),
+        content: Text('$nickname님의 리뷰가 이 기기에서 보이지 않습니다. 언제든 해제할 수 있어요.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('취소'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('차단'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    var message = '차단했어요. 이 작성자의 리뷰를 숨겼습니다.';
+    try {
+      await ref
+          .read(blockListProvider.notifier)
+          .block(BlockedUser(id: review.userId, nickname: nickname));
+    } catch (_) {
+      message = '차단하지 못했어요. 잠시 후 다시 시도해 주세요.';
+    }
+    if (mounted) _notify(message);
+  }
+
   @override
   Widget build(BuildContext context) {
     final detailAsync = ref.watch(carWashDetailProvider(widget.id));
@@ -82,6 +138,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     // 불러오는 동안에는 연 주소의 id로 미리 조회해 기다리는 시간을 줄인다.
     final id = detailAsync.valueOrNull?.id ?? widget.id;
     final reviewAsync = ref.watch(reviewListProvider(id));
+    final myId = ref.watch(currentUserProvider.select((u) => u?.id));
+    final blocked = ref.watch(blockListProvider);
     final isFav = ref.watch(isFavoriteProvider(id)) ||
         ref.watch(isFavoriteProvider(widget.id));
 
@@ -367,11 +425,40 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                                   ),
                                 );
                               }
+                              final shown = reviews
+                                  .where((r) => !isHiddenReview(
+                                        r,
+                                        blocked: blocked,
+                                        myId: myId,
+                                      ))
+                                  .toList();
+                              final hidden = reviews.length - shown.length;
                               return Column(
-                                children: reviews
-                                    .take(5)
-                                    .map((r) => _ReviewTile(review: r))
-                                    .toList(),
+                                children: [
+                                  if (hidden > 0) _HiddenReviews(count: hidden),
+                                  for (final r in shown.take(shownReviews))
+                                    _ReviewTile(
+                                      key: ValueKey(r.id),
+                                      review: r,
+                                      // 자기 자신은 신고하거나 차단하지 않는다.
+                                      onAction: r.userId == myId
+                                          ? null
+                                          : (action) => switch (action) {
+                                                _ReviewAction.reportReview =>
+                                                  _reportReview(
+                                                    r,
+                                                    ReviewReportTarget.review,
+                                                  ),
+                                                _ReviewAction.reportAuthor =>
+                                                  _reportReview(
+                                                    r,
+                                                    ReviewReportTarget.author,
+                                                  ),
+                                                _ReviewAction.blockAuthor =>
+                                                  _blockAuthor(r),
+                                              },
+                                    ),
+                                ],
                               );
                             },
                           ),
@@ -535,10 +622,59 @@ class _FacilityIcon extends StatelessWidget {
   }
 }
 
+// ── 차단해서 숨긴 리뷰 안내 ─────────────────────────────────────────────────────
+class _HiddenReviews extends StatelessWidget {
+  const _HiddenReviews({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.visibility_off_outlined,
+            size: 18,
+            color: AppTheme.textSecondary,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '차단한 작성자의 리뷰 $count개를 숨겼어요',
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => context.push(AppRoutes.blockedUsers),
+            child: const Text('차단 관리', style: TextStyle(fontSize: 13)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+enum _ReviewAction {
+  reportReview('리뷰 신고'),
+  reportAuthor('작성자 신고'),
+  blockAuthor('작성자 차단');
+
+  const _ReviewAction(this.label);
+  final String label;
+}
+
 // ── 리뷰 타일 ──────────────────────────────────────────────────────────────────
 class _ReviewTile extends StatelessWidget {
-  const _ReviewTile({required this.review});
+  const _ReviewTile({super.key, required this.review, this.onAction});
   final Review review;
+
+  /// 없으면(내 리뷰) 신고·차단 메뉴를 보여 주지 않는다.
+  final void Function(_ReviewAction)? onAction;
 
   int get _score =>
       ((review.scoreClean + review.scoreFacility + review.scorePrice) / 3)
@@ -553,6 +689,7 @@ class _ReviewTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final nickname = review.userNickname ?? '익명';
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(
@@ -560,40 +697,78 @@ class _ReviewTile extends StatelessWidget {
         children: [
           Row(
             children: [
-              // 별점
-              Semantics(
-                label: '별점 5점 중 $_score점',
-                child: Row(
-                  children: List.generate(5, (i) {
-                    return Icon(
-                      i < _score ? Icons.star : Icons.star_border,
-                      size: 14,
-                      color: AppTheme.starColor,
-                    );
-                  }),
-                ),
-              ),
-              const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  review.userNickname ?? '익명',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppTheme.textSecondary,
-                  ),
+                // 글자가 크면 날짜가 아랫줄로 내려간다.
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Semantics(
+                          label: '별점 5점 중 $_score점',
+                          child: Row(
+                            children: List.generate(5, (i) {
+                              return Icon(
+                                i < _score ? Icons.star : Icons.star_border,
+                                size: 14,
+                                color: AppTheme.starColor,
+                              );
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            nickname,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (review.createdAt != null)
+                      Text(
+                        _date,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              if (review.createdAt != null)
-                Text(
-                  _date,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: AppTheme.textSecondary,
+              if (onAction != null)
+                PopupMenuButton<_ReviewAction>(
+                  tooltip: '$nickname님의 리뷰 신고, 차단',
+                  padding: EdgeInsets.zero,
+                  position: PopupMenuPosition.under,
+                  color: Colors.white,
+                  // 누르는 자리는 48, 점은 오른쪽 끝에 맞춘다.
+                  icon: const SizedBox.square(
+                    dimension: 48,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Icon(
+                        Icons.more_vert,
+                        size: 20,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
                   ),
+                  onSelected: onAction,
+                  itemBuilder: (_) => [
+                    for (final action in _ReviewAction.values)
+                      PopupMenuItem(value: action, child: Text(action.label)),
+                  ],
                 ),
             ],
           ),
-          const SizedBox(height: 6),
+          if (onAction == null) const SizedBox(height: 6),
           Text(
             review.content,
             style: const TextStyle(fontSize: 13),

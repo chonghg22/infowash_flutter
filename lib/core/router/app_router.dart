@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../presentation/screens/account/account_delete_screen.dart';
 import '../../presentation/screens/auth/login_screen.dart';
+import '../../presentation/screens/block/blocked_users_screen.dart';
 import '../../presentation/screens/detail/detail_screen.dart';
 import '../../presentation/screens/favorite/favorite_screen.dart';
 import '../../presentation/screens/home/home_screen.dart';
@@ -26,6 +27,7 @@ class AppRoutes {
   static const login = '/login';
   static const favorite = '/favorite';
   static const report = '/report';
+  static const blockedUsers = '/blocked';
   static const review = '/review/:id';
   static const accountDelete = '/account/delete';
 
@@ -112,6 +114,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.accountDelete,
         builder: (context, state) => const AccountDeleteScreen(),
+      ),
+
+      // 차단한 작성자 — 로그인하지 않아도 쓴다
+      GoRoute(
+        path: AppRoutes.blockedUsers,
+        builder: (context, state) => const BlockedUsersScreen(),
       ),
 
       // Report (full-screen, no bottom nav) — 로그인 필요

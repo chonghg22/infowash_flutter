@@ -22,7 +22,9 @@ void main() {
           signedIn: true,
           prefs: {
             'favorite_car_washes': [jsonEncode(carWashRow('a'))],
-            'blocked_users': ['someone'],
+            'blocked_users': [
+              jsonEncode({'id': 'someone', 'nickname': '작성자'}),
+            ],
           },
         ),
       ))!;
@@ -55,10 +57,11 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       if (!blockClearFails) {
         expect(prefs.getStringList('blocked_users'), isNull);
+        expect(c.read(blockListProvider), isEmpty);
       }
       expect(prefs.getStringList('favorite_car_washes') ?? [], isEmpty);
       expect(c.read(favoriteProvider).valueOrNull ?? [], isEmpty);
-      expect(find.text('계정이 삭제되었습니다.'), findsOneWidget);
+      expect(find.text('인포워시에 저장된 계정 정보를 삭제했습니다.'), findsOneWidget);
     });
   }
 }

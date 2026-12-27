@@ -25,10 +25,11 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
   bool _deleting = false;
 
   static const _items = <(IconData, String, String)>[
-    (Icons.badge_outlined, '프로필', '닉네임과 카카오 로그인 연결 정보'),
+    (Icons.badge_outlined, '프로필', '닉네임과 로그인 계정 정보'),
     (Icons.favorite_border, '즐겨찾기', '저장한 세차장 목록'),
     (Icons.rate_review_outlined, '리뷰', '작성한 리뷰와 첨부한 사진'),
-    (Icons.edit_note, '정보 수정 제보', '보낸 제보 내용'),
+    (Icons.edit_note, '제보와 신고', '보낸 정보 수정 제보와 리뷰·작성자 신고'),
+    (Icons.block, '차단 목록', '이 기기에서 차단한 작성자'),
   ];
 
   Future<void> _confirmAndDelete() async {
@@ -79,7 +80,7 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
       }
       router.go(AppRoutes.home);
       messenger.showSnackBar(
-        const SnackBar(content: Text('계정이 삭제되었습니다.')),
+        const SnackBar(content: Text('인포워시에 저장된 계정 정보를 삭제했습니다.')),
       );
       return;
     }
@@ -137,7 +138,9 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
             const SizedBox(height: 16),
             Text(
               '• 세차장 정보(지도·목록)는 로그인 없이 계속 이용할 수 있습니다.\n'
-              '• 같은 카카오 계정으로 다시 로그인하면 새 계정으로 시작합니다.',
+              '• 같은 카카오 계정으로 운영팀의 다른 앱도 쓰고 있으면 인포워시 자료만 지우고, '
+              '그 앱에서 쓰는 로그인 계정은 남깁니다.\n'
+              '• 같은 카카오 계정으로 다시 로그인하면 새 프로필로 시작합니다.',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: AppTheme.textSecondary, height: 1.6),
             ),

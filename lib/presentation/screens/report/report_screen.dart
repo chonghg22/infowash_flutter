@@ -63,7 +63,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
     if (_isSubmitting) return;
     if (_selectedType == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('신고 유형을 선택해주세요.')),
+        const SnackBar(content: Text('제보 유형을 선택해주세요.')),
       );
       return;
     }
@@ -96,7 +96,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('신고가 접수되었습니다. 검토 후 반영됩니다.')),
+          const SnackBar(content: Text('제보가 접수되었습니다. 검토 후 반영됩니다.')),
         );
         context.pop();
       }
@@ -145,8 +145,8 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
             ),
             const SizedBox(height: 24),
 
-            // ── 신고 유형 ─────────────────────────────────────
-            Text('신고 유형', style: Theme.of(context).textTheme.titleMedium),
+            // ── 제보 유형 ─────────────────────────────────────
+            Text('제보 유형', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
