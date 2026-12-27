@@ -1,4 +1,6 @@
-import 'package:flutter/foundation.dart';
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -77,13 +79,50 @@ Future<String> _ensureUserProfile(SupabaseClient client, String userId) async {
 
 // ── AuthNotifier ──────────────────────────────────────────────────────────────
 class AuthNotifier extends Notifier<AsyncValue<User?>> {
+  /// 브라우저를 여는 중. 이때 풀면 로그인을 또 시작할 수 있다.
+  bool _opening = false;
+
+  /// 여는 중에 다른 앱(브라우저)이 앞으로 왔는지
+  bool _leftWhileOpening = false;
+
+  /// 여는 중에 앱으로 초점이 돌아왔는지. 알림 창을 내렸다 올렸거나, 분할 화면에서
+  /// 브라우저에 다녀온 것이다.
+  bool _resumedWhileOpening = false;
+
+  /// 브라우저가 앞으로 오는지 지켜보는 시간
+  static const _browserGrace = Duration(seconds: 2);
+  Timer? _graceTimer;
+
   @override
   AsyncValue<User?> build() {
+    // 브라우저에서 돌아온 것은 여기서 본다. 로그인 화면이 보면, 탭을 옮겨 로그인
+    // 창이 닫혔을 때 진행 표시를 풀 곳이 없다.
+    final lifecycle = AppLifecycleListener(
+      onHide: () => _leftWhileOpening = _opening,
+      // 앱을 벗어나는 중이면 돌아올 때 푼다.
+      onInactive: () => _graceTimer?.cancel(),
+      onResume: () {
+        if (_opening) {
+          _resumedWhileOpening = true;
+        } else {
+          _resetIfLoading();
+        }
+      },
+    );
+    ref.onDispose(() {
+      lifecycle.dispose();
+      _graceTimer?.cancel();
+    });
     final user = Supabase.instance.client.auth.currentUser;
     return AsyncValue.data(user);
   }
 
   Future<void> signInWithKakao() async {
+    if (_opening) return;
+    _opening = true;
+    _leftWhileOpening = false;
+    _resumedWhileOpening = false;
+    _graceTimer?.cancel();
     state = const AsyncValue.loading();
     try {
       // redirectTo: Supabase가 카카오 인증 처리 완료 후 앱으로 돌아올 딥링크
@@ -98,14 +137,26 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
       );
       if (!opened) throw Exception('로그인 창을 열지 못했습니다.');
       // 브라우저가 열리고 즉시 반환됨 — 실제 로그인 완료는 authSessionProvider가 감지
-      // 상태를 즉시 리셋하지 않고 loading 유지 (LoginScreen이 resume 시 리셋)
+      // 상태를 즉시 리셋하지 않고 loading 유지 (앱으로 돌아오면 리셋)
+      _opening = false;
+      // 열었다는 답보다 먼저 돌아와 있으면 돌아올 때 풀지 못했으므로 지금 푼다.
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        if (_leftWhileOpening) {
+          _resetIfLoading();
+        } else if (_resumedWhileOpening) {
+          // 알림 창만 내렸다 올렸으면 이제 브라우저가 앞으로 온다. 바로 풀면 그 사이에
+          // 또 시작할 수 있으므로, 앱이 계속 앞에 있을 때만(분할 화면) 푼다.
+          _graceTimer = Timer(_browserGrace, _resetIfLoading);
+        }
+      }
     } catch (e, st) {
+      _opening = false;
       state = AsyncValue.error(e, st);
     }
   }
 
   /// 브라우저에서 복귀했지만 로그인하지 않은 경우 상태 초기화
-  void resetIfNotSignedIn() {
+  void _resetIfLoading() {
     if (state is AsyncLoading) {
       final user = Supabase.instance.client.auth.currentUser;
       state = AsyncValue.data(user);

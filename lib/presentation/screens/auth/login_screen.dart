@@ -17,37 +17,16 @@ class LoginScreen extends ConsumerStatefulWidget {
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends ConsumerState<LoginScreen>
-    with WidgetsBindingObserver {
+class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _isBottomSheet = false;
 
   // 로그인 이벤트가 이어서 와도 화면을 두 번 닫지 않는다.
   bool _handled = false;
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _isBottomSheet = Navigator.canPop(context);
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  // 앱이 포어그라운드로 복귀할 때 — 브라우저 취소 시 로딩 상태 초기화
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      ref.read(authNotifierProvider.notifier).resetIfNotSignedIn();
-    }
   }
 
   void _close() {
