@@ -3,7 +3,7 @@ class AppConstants {
 
   // ── App Info ──────────────────────────────────────────────────
   static const String appName = '인포워시';
-  static const String appVersion = '1.0.0';
+  static const String appVersion = '1.1.0';
 
   // ── Supabase ──────────────────────────────────────────────────
   static const String supabaseUrl = String.fromEnvironment('SUPABASE_URL');
