@@ -45,12 +45,12 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
   static const _searchBarHeight = 48.0;
   static const _searchBarGap = 8.0;
 
-  /// 카드 위 줄(세차장 수, 현재 위치 버튼)의 높이와 카드와의 간격
+  /// 카드 위 줄(세차장 수, 현재 위치 버튼)의 높이
   static const _aboveCardHeight = 48.0;
-  static const _aboveCardGap = 4.0;
 
-  /// 위 줄을 남기면 안내 카드가 이보다 낮아질 때 그 줄을 숨기고 자리를 카드에 준다.
-  static const _minGuideHeight = 160.0;
+  /// 이보다 낮은 화면(옆으로 돌린 휴대폰)에서만 그 줄을 숨길 수 있다. Android가 낮은
+  /// 화면으로 나누는 기준이다.
+  static const _compactHeight = 480.0;
 
   NaverMapController? _mapController;
   CarWash? _selectedCarWash;
@@ -612,8 +612,9 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
             ? 40.0
             : 100.0;
 
-    final searchBarBottom =
-        MediaQuery.paddingOf(context).top + _searchBarTop + _searchBarHeight;
+    final safe = MediaQuery.paddingOf(context);
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final searchBarBottom = safe.top + _searchBarTop + _searchBarHeight;
     double roomBelowSearch(BoxConstraints box) =>
         box.maxHeight - searchBarBottom - _searchBarGap;
 
@@ -743,85 +744,73 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
             ),
 
           // ── 하단: 세차장 수 · 현재 위치 버튼 · 안내 카드 ────────────────────
-          Positioned.fill(
-            child: LayoutBuilder(builder: (context, box) {
-              final room = roomBelowSearch(box) - bottomOffset;
-              // 가로 화면처럼 낮은 화면에서는 카드가 검색창을 덮지 않는 것이 먼저다.
-              final cardRoom = room - _aboveCardHeight - _aboveCardGap;
-              final showAboveCard = selectedCarWash != null
-                  ? room >= _aboveCardHeight
-                  : guideCard == null || cardRoom >= _minGuideHeight;
-              return Stack(children: [
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: bottomOffset,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (showAboveCard)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.bottomLeft,
-                                // 위치를 정하기 전의 결과는 기본 자리(서울시청) 주변이라
-                                // 내 주변으로 오해하지 않게 숨긴다.
-                                child: askFirst
-                                    ? const SizedBox.shrink()
-                                    : location.isLoading
-                                        ? const _LocatingBadge()
-                                        : nearbyAsync.when(
-                                            data: (list) => list.isEmpty || params == null
+          // 옆으로 돌리면 내비게이션 막대와 카메라 구멍이 좌우에 온다.
+          Positioned(
+            left: 16 + safe.left,
+            right: 16 + safe.right,
+            top: 0,
+            bottom: bottomOffset,
+            child: CustomMultiChildLayout(
+              delegate: _BottomLayout(
+                top: searchBarBottom + _searchBarGap,
+                maxCardHeight: screenHeight * 0.55,
+                fitAbove: screenHeight < _compactHeight &&
+                    (guideCard != null || selectedCarWash != null),
+              ),
+              children: [
+                LayoutId(
+                  id: _BottomSlot.above,
+                  child: LayoutBuilder(builder: (context, box) {
+                    // 자리가 모자라면 카드를 다 보여 주는 것이 먼저다.
+                    if (box.maxHeight < _aboveCardHeight) {
+                      return const SizedBox.shrink();
+                    }
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.bottomLeft,
+                            // 위치를 정하기 전의 결과는 기본 자리(서울시청) 주변이라
+                            // 내 주변으로 오해하지 않게 숨긴다.
+                            child: askFirst
+                                ? const SizedBox.shrink()
+                                : location.isLoading
+                                    ? const _LocatingBadge()
+                                    : nearbyAsync.when(
+                                        data: (list) => list.isEmpty || params == null
+                                            ? const SizedBox.shrink()
+                                            : _CountBadge(
+                                                count: list.length,
+                                                radiusKm: params.radiusKm.toInt(),
+                                                atMyLocation: atMyLocation,
+                                              ),
+                                        loading: () => const _Searching(),
+                                        error: (_, __) => nearbyAsync.isLoading
+                                            ? const _Searching()
+                                            : _failureStrip != null
                                                 ? const SizedBox.shrink()
-                                                : _CountBadge(
-                                                    count: list.length,
-                                                    radiusKm: params.radiusKm.toInt(),
-                                                    atMyLocation: atMyLocation,
-                                                  ),
-                                            loading: () => const _Searching(),
-                                            error: (_, __) => nearbyAsync.isLoading
-                                                ? const _Searching()
-                                                : _failureStrip != null
-                                                    ? const SizedBox.shrink()
-                                                    : _RetryBadge(onTap: _retrySearch),
-                                          ),
-                              ),
-                            ),
-                            FloatingActionButton.small(
-                              heroTag: 'location_fab',
-                              backgroundColor: Colors.white,
-                              foregroundColor: AppTheme.primary,
-                              elevation: 4,
-                              tooltip: '현재 위치로 이동',
-                              onPressed: _goToMyLocation,
-                              child: const Icon(Icons.my_location, size: 20),
-                            ),
-                          ],
-                        ),
-                      if (guideCard != null) ...[
-                        if (showAboveCard)
-                          const SizedBox(height: _aboveCardGap),
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: math.max(
-                              0,
-                              math.min(
-                                MediaQuery.sizeOf(context).height * 0.55,
-                                showAboveCard ? cardRoom : room,
-                              ),
-                            ),
+                                                : _RetryBadge(onTap: _retrySearch),
+                                      ),
                           ),
-                          child: guideCard,
+                        ),
+                        FloatingActionButton.small(
+                          heroTag: 'location_fab',
+                          backgroundColor: Colors.white,
+                          foregroundColor: AppTheme.primary,
+                          elevation: 4,
+                          tooltip: '현재 위치로 이동',
+                          onPressed: _goToMyLocation,
+                          child: const Icon(Icons.my_location, size: 20),
                         ),
                       ],
-                    ],
-                  ),
+                    );
+                  }),
                 ),
-              ]);
-            }),
+                if (guideCard != null)
+                  LayoutId(id: _BottomSlot.card, child: guideCard),
+              ],
+            ),
           ),
 
           // ── 선택된 세차장 미니 카드 ────────────────────────────────────────
@@ -857,21 +846,25 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                     child: SingleChildScrollView(
                       controller: scrollController,
-                      child: _MiniCarWashCard(
-                        carWash: selectedCarWash,
-                        // 서버가 준 거리는 지도 중심에서 잰 값이라 쓰지 않는다.
-                        distanceM: here == null
-                            ? null
-                            : Geolocator.distanceBetween(
-                                here.latitude,
-                                here.longitude,
-                                selectedCarWash.lat,
-                                selectedCarWash.lng,
-                              ),
-                        onTap: () =>
-                            context.push('/detail/${selectedCarWash.id}'),
-                        onClose: () =>
-                            setState(() => _selectedCarWash = null),
+                      child: SafeArea(
+                        top: false,
+                        bottom: false,
+                        child: _MiniCarWashCard(
+                          carWash: selectedCarWash,
+                          // 서버가 준 거리는 지도 중심에서 잰 값이라 쓰지 않는다.
+                          distanceM: here == null
+                              ? null
+                              : Geolocator.distanceBetween(
+                                  here.latitude,
+                                  here.longitude,
+                                  selectedCarWash.lat,
+                                  selectedCarWash.lng,
+                                ),
+                          onTap: () =>
+                              context.push('/detail/${selectedCarWash.id}'),
+                          onClose: () =>
+                              setState(() => _selectedCarWash = null),
+                        ),
                       ),
                     ),
                   );
@@ -891,6 +884,61 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
       child: ScaffoldMessenger(key: _messenger, child: scaffold),
     );
   }
+}
+
+// ── 하단 배치: 카드 먼저, 남은 자리에 그 위 줄 ─────────────────────────────────
+enum _BottomSlot { above, card }
+
+/// 안내 카드를 아래에 놓고, 검색창과의 사이에 남은 높이를 위 줄에 준다. 카드가 실제로
+/// 얼마나 높은지는 글자 크기와 화면 폭에 따라 달라 배치해 봐야 안다.
+class _BottomLayout extends MultiChildLayoutDelegate {
+  _BottomLayout({
+    required this.top,
+    required this.maxCardHeight,
+    required this.fitAbove,
+  });
+
+  /// 카드와 위 줄이 넘지 않을 위쪽 끝(검색창 아래)
+  final double top;
+  final double maxCardHeight;
+
+  /// 위 줄도 [top] 아래에 들어가야 하는지. 아니면 늘 보인다.
+  final bool fitAbove;
+
+  static const _gap = 4.0;
+
+  @override
+  void performLayout(Size size) {
+    var bottom = size.height;
+    if (hasChild(_BottomSlot.card)) {
+      final card = layoutChild(
+        _BottomSlot.card,
+        BoxConstraints(
+          minWidth: size.width,
+          maxWidth: size.width,
+          maxHeight: math.max(0, math.min(maxCardHeight, bottom - top)),
+        ),
+      );
+      bottom -= card.height;
+      positionChild(_BottomSlot.card, Offset(0, bottom));
+      bottom -= _gap;
+    }
+    final above = layoutChild(
+      _BottomSlot.above,
+      BoxConstraints(
+        minWidth: size.width,
+        maxWidth: size.width,
+        maxHeight: fitAbove ? math.max(0, bottom - top) : double.infinity,
+      ),
+    );
+    positionChild(_BottomSlot.above, Offset(0, bottom - above.height));
+  }
+
+  @override
+  bool shouldRelayout(_BottomLayout old) =>
+      top != old.top ||
+      maxCardHeight != old.maxCardHeight ||
+      fitAbove != old.fitAbove;
 }
 
 // ── 주변 세차장을 찾는 중 ──────────────────────────────────────────────────────
