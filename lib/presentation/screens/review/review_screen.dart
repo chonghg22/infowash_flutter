@@ -14,6 +14,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../providers/detail_provider.dart';
 import '../../../data/repositories/review_repository.dart';
 import '../../widgets/rating_bar.dart';
+import '../auth/login_screen.dart';
 
 /// 고른 사진 한 장.
 ///
@@ -24,6 +25,10 @@ class _Photo {
   final Uint8List bytes;
   final ImageFormat format;
   String? uploadedUrl;
+
+  /// 올린 사람. 탈퇴하면 그 사람이 올린 사진이 지워지므로, 다른 계정으로 바꿔
+  /// 로그인했으면 새로 올린다.
+  String? uploadedBy;
 }
 
 class ReviewScreen extends ConsumerStatefulWidget {
@@ -118,13 +123,13 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   }
 
   // ── Supabase Storage 업로드 ────────────────────────────────────────────────
-  Future<List<String>> _uploadImages() async {
+  Future<List<String>> _uploadImages(String userId) async {
     final bucket =
         ref.read(supabaseClientProvider).storage.from('review-images');
     final urls = <String>[];
     // 올리는 동안 사진을 빼도 지금 보내는 목록은 바뀌지 않게 복사해 쓴다.
     for (final photo in [..._photos]) {
-      var url = photo.uploadedUrl;
+      var url = photo.uploadedBy == userId ? photo.uploadedUrl : null;
       if (url == null) {
         final path = '${widget.carWashId}/'
             '${DateTime.now().microsecondsSinceEpoch}.${photo.format.extension}';
@@ -134,6 +139,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           fileOptions: FileOptions(contentType: photo.format.contentType),
         );
         url = photo.uploadedUrl = bucket.getPublicUrl(path);
+        photo.uploadedBy = userId;
       }
       urls.add(url);
     }
@@ -153,6 +159,13 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     }
   }
 
+  /// 쓴 내용은 이 화면에 남는다. 로그인 창이 닫히면 이어서 등록하면 된다.
+  void _askLogin() {
+    // 창이 닫힐 때 자판이 다시 올라와 등록 버튼을 가리지 않게 한다.
+    FocusManager.instance.primaryFocus?.unfocus();
+    showLoginBottomSheet(context);
+  }
+
   // ── 제출 ──────────────────────────────────────────────────────────────────
   Future<void> _submit() async {
     if (_isSubmitting) return;
@@ -169,25 +182,25 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       return;
     }
 
-    final user = ref.read(currentUserProvider);
-    if (user == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('로그인이 만료됐어요. 다시 로그인해 주세요.')),
-      );
-      return;
-    }
-
     setState(() => _isSubmitting = true);
+    final client = ref.read(supabaseClientProvider);
     try {
+      final userId = await signedInUserId(client);
+      if (!mounted) return;
+      if (userId == null) {
+        _askLogin();
+        return;
+      }
       // 이미지 업로드
-      final imageUrls = await _uploadImages();
+      final imageUrls = await _uploadImages(userId);
       final nickname = await _nickname();
       if (!mounted) return;
       final content = _contentController.text.trim();
 
-      final repo = ReviewRepository(ref.read(supabaseClientProvider));
+      final repo = ReviewRepository(client);
       await repo.create(
         id: _submissionId.forContent([
+          userId,
           _scoreClean,
           _scoreFacility,
           _scorePrice,
@@ -195,7 +208,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           imageUrls,
         ]),
         carWashId: widget.carWashId,
-        userId: user.id,
+        userId: userId,
         nickname: nickname,
         scoreClean: _scoreClean,
         scoreFacility: _scoreFacility,
@@ -212,7 +225,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         context.pop();
       }
     } catch (e) {
-      if (mounted) {
+      if (!mounted) return;
+      if (client.auth.currentUser == null) {
+        // 사진을 올리는 도중에 로그인이 풀렸다.
+        _askLogin();
+      } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('리뷰를 등록하지 못했어요. ${userErrorMessage(e)}'),

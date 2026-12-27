@@ -77,6 +77,31 @@ Future<String> _ensureUserProfile(SupabaseClient client, String userId) async {
   }
 }
 
+/// 지금 로그인한 사용자 id. 로그인이 풀렸으면 null.
+///
+/// 만료된 토큰은 여기서 먼저 갱신한다. 보내는 도중에 갱신이 거절되면 요청이
+/// 로그인 없이 나갈 수 있다.
+Future<String?> signedInUserId(SupabaseClient client) async {
+  final auth = client.auth;
+  if (auth.currentSession?.isExpired ?? false) {
+    try {
+      await auth.refreshSession();
+    } catch (_) {
+      // 거절됐으면 세션이 지워진다. 네트워크 문제면 남아 있고 보낼 때 알린다.
+    }
+  }
+  return auth.currentUser?.id;
+}
+
+/// 사용자가 카카오 동의 화면에서 직접 취소한 것인지.
+///
+/// 정지된 계정처럼 서버가 거절한 경우도 access_denied로 오지만, 그때는 이유를 가리키는
+/// error_code(statusCode에 들어온다)가 따로 있다.
+bool _isLoginCancelled(Object error) =>
+    error is AuthException &&
+    error.code == 'access_denied' &&
+    error.statusCode == null;
+
 // ── AuthNotifier ──────────────────────────────────────────────────────────────
 class AuthNotifier extends Notifier<AsyncValue<User?>> {
   /// 브라우저를 여는 중. 이때 풀면 로그인을 또 시작할 수 있다.
@@ -88,6 +113,10 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
   /// 여는 중에 앱으로 초점이 돌아왔는지. 알림 창을 내렸다 올렸거나, 분할 화면에서
   /// 브라우저에 다녀온 것이다.
   bool _resumedWhileOpening = false;
+
+  /// 카카오 로그인을 시작하고 아직 결과를 받지 못했는지. 인증 스트림에는 토큰 갱신
+  /// 오류도 오므로, 이때 온 것만 로그인 실패로 본다.
+  bool _awaitingResult = false;
 
   /// 브라우저가 앞으로 오는지 지켜보는 시간
   static const _browserGrace = Duration(seconds: 2);
@@ -109,7 +138,15 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
         }
       },
     );
+    // 로그인에 실패한 링크는 스트림의 오류로만 온다.
+    final events = Supabase.instance.client.auth.onAuthStateChange.listen(
+      (event) {
+        if (event.session != null) _awaitingResult = false;
+      },
+      onError: _onLoginFailed,
+    );
     ref.onDispose(() {
+      events.cancel();
       lifecycle.dispose();
       _graceTimer?.cancel();
     });
@@ -117,9 +154,27 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
     return AsyncValue.data(user);
   }
 
+  void _onLoginFailed(Object error, StackTrace stackTrace) {
+    if (!_awaitingResult) return;
+    _awaitingResult = false;
+    if (_isLoginCancelled(error)) {
+      _resetIfLoading();
+    } else {
+      state = AsyncValue.error(error, stackTrace);
+    }
+  }
+
+  /// 앞선 로그인의 실패 안내를 지운다. 로그인 화면을 새로 열 때 쓴다.
+  void clearError() {
+    if (state is AsyncError) {
+      state = AsyncValue.data(Supabase.instance.client.auth.currentUser);
+    }
+  }
+
   Future<void> signInWithKakao() async {
     if (_opening) return;
     _opening = true;
+    _awaitingResult = true;
     _leftWhileOpening = false;
     _resumedWhileOpening = false;
     _graceTimer?.cancel();
@@ -151,6 +206,7 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
       }
     } catch (e, st) {
       _opening = false;
+      _awaitingResult = false;
       state = AsyncValue.error(e, st);
     }
   }

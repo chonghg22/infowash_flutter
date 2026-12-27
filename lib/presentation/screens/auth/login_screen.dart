@@ -31,6 +31,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _handled = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(authNotifierProvider.notifier).clearError();
+    });
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _isBottomSheet = Navigator.canPop(context);
