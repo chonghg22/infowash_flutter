@@ -257,6 +257,7 @@ void main() {
         await logOut(tester);
         await submit(tester);
         expect(find.byType(LoginScreen), findsOneWidget);
+        expect(find.text('리뷰 작성은 로그인이 필요해요'), findsOneWidget);
         expect(uploads(backend), isEmpty);
         expect(inserts, isEmpty);
 

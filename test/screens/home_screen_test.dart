@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -884,6 +885,143 @@ void main() {
       );
     });
   }
+
+  testWidgets('로그인 단추로 연 창은 리뷰를 말하지 않는다', (tester) async {
+    await tester.runAsync(FakeBackend.start);
+    _Gps();
+    await pumpApp(tester, location: home, base: home);
+    await tester.tap(find.byTooltip('로그인'));
+    await settle(tester);
+    expect(find.text('카카오 계정으로 로그인해 주세요'), findsOneWidget);
+    expect(find.textContaining('리뷰'), findsNothing);
+  });
+
+  group('가장 가까운 곳이 화면 밖이면', () {
+    // 1.2km, 3km 동쪽. 360 폭의 줌 14 화면에는 들어오지 않는다.
+    final far = [
+      carWashRow('b', lat: 35.1, lng: 129.033),
+      carWashRow('a', lat: 35.1, lng: 129.0132),
+    ];
+    Map<String, dynamic> me() => _pos(35.1, 129.0);
+
+    Future<(FakeBackend, _Gps, FakeMap)> open(
+      WidgetTester tester, {
+      List<Map<String, dynamic>>? rows,
+      void Function(_Gps gps)? gps,
+      FutureOr<http.Response> Function()? respond,
+      Size size = const Size(360, 740),
+    }) async {
+      phone(tester, size);
+      final backend = (await tester.runAsync(FakeBackend.start))!;
+      backend.on('/rpc/get_nearby_car_washes',
+          (_) => respond?.call() ?? jsonResponse(rows ?? far));
+      final fake = _Gps()..current = () async => me();
+      gps?.call(fake);
+      final map = FakeMap();
+      await pumpApp(tester, location: home, base: home, map: map);
+      map.ready();
+      await settle(tester);
+      return (backend, fake, map);
+    }
+
+    /// 화면 가운데에서 가로로 떨어진 거리(dp)
+    double offset(FakeMap map, double lng) {
+      final camera = map.controller.position;
+      return (lng - camera.target.longitude) *
+          111320 *
+          math.cos(camera.target.latitude * math.pi / 180) /
+          map.controller.getMeterPerDpAtLatitude(
+              latitude: camera.target.latitude, zoom: camera.zoom);
+    }
+
+    testWidgets('앱을 켜면 가장 가까운 곳이 보일 만큼만 줄인다', (tester) async {
+      final (_, _, map) = await open(tester);
+      expect(map.controller.position.target.longitude, 129.0);
+      expect(map.controller.position.zoom, lessThan(14));
+      // 화면 끝(180)에서 마커 여백(40)만큼 안쪽에 온다. 더 줄이지 않는다.
+      expect(offset(map, 129.0132), closeTo(140, 2));
+      expect(offset(map, 129.033), greaterThan(180));
+      expect(map.controller.cameraUpdates, 2);
+    });
+
+    testWidgets('하나라도 보이면 확대 정도를 그대로 둔다', (tester) async {
+      final (_, _, map) =
+          await open(tester, rows: [carWashRow('a', lat: 35.101, lng: 129.0)]);
+      expect(map.controller.position.zoom, 14);
+      expect(map.controller.cameraUpdates, 1);
+    });
+
+    testWidgets('세차장이 없으면 줄이지 않는다', (tester) async {
+      final (_, _, map) = await open(tester, rows: []);
+      expect(map.controller.position.zoom, 14);
+    });
+
+    testWidgets('검색 창 뒤에 가린 곳은 보이는 것으로 치지 않는다', (tester) async {
+      // 화면 위쪽 끝에서 40dp 안. 좌표는 화면 안이지만 검색창 뒤다.
+      final (_, _, map) =
+          await open(tester, rows: [carWashRow('a', lat: 35.111, lng: 129.0)]);
+      expect(map.controller.position.zoom, lessThan(14));
+    });
+
+    testWidgets('결과가 오기 전에 손으로 옮겼으면 바꾸지 않는다', (tester) async {
+      final slow = Completer<http.Response>();
+      final (_, _, map) = await open(tester, respond: () => slow.future);
+      map.drag(35.1, 129.0, zoom: 14);
+      await settle(tester);
+      slow.complete(jsonResponse(far));
+      await settle(tester);
+      expect(map.controller.position.zoom, 14);
+      expect(map.controller.cameraUpdates, 1);
+    });
+
+    testWidgets('손으로 지도를 움직이는 동안에는 바꾸지 않는다', (tester) async {
+      final (_, _, map) = await open(tester);
+      for (final lng in [129.2, 129.0]) {
+        map.drag(35.1, lng, zoom: 15);
+        await settle(tester);
+        expect(map.controller.position.zoom, 15);
+      }
+      expect(map.controller.cameraUpdates, 2);
+    });
+
+    testWidgets('위치 버튼을 누르면 다시 맞춘다', (tester) async {
+      final (_, _, map) = await open(tester);
+      final fitted = map.controller.position.zoom;
+      expect(fitted, lessThan(14));
+      // 결과와 검색 조건이 그대로인 경우와, 다른 곳을 보다 온 경우
+      for (final drag in [false, true]) {
+        if (drag) {
+          map.drag(37.5, 127.0, zoom: 16);
+          await settle(tester);
+        }
+        await tester.tap(find.byTooltip('현재 위치로 이동'));
+        await settle(tester);
+        expect(map.controller.position.target.longitude, 129.0);
+        expect(map.controller.position.zoom, closeTo(fitted, 0.001));
+      }
+    });
+
+    testWidgets('늦게 온 정확한 위치에서도 맞춘다', (tester) async {
+      final fix = Completer<Object?>();
+      final (_, _, map) = await open(tester, gps: (g) {
+        g
+          ..lastKnown = _pos(37.5, 127.0)
+          ..current = () => fix.future;
+      });
+      fix.complete(me());
+      await settle(tester);
+      expect(map.controller.position.target.longitude, 129.0);
+      expect(offset(map, 129.0132), closeTo(140, 2));
+    });
+
+    testWidgets('옆으로 돌린 낮은 화면에서는 세로로 가까운 곳도 화면 밖일 수 있다', (tester) async {
+      // 북쪽 890m. 세로 화면에는 보이지만 옆으로 돌리면 검색창 뒤로 넘어간다.
+      final (_, _, map) = await open(tester,
+          rows: [carWashRow('a', lat: 35.108, lng: 129.0)],
+          size: const Size(740, 360));
+      expect(map.controller.position.zoom, lessThan(14));
+    });
+  });
 
   testWidgets('결과가 같으면 마커를 다시 그리지 않는다', (tester) async {
     final backend = (await tester.runAsync(FakeBackend.start))!;

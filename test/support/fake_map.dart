@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_naver_map/flutter_naver_map.dart';
+// ignore: implementation_imports
+import 'package:flutter_naver_map/src/util/math.dart';
 
 /// 네이버 지도 대신 쓰는 가짜 지도. 카메라와 마커만 흉내 낸다.
 class FakeMap {
@@ -83,6 +85,13 @@ class FakeMapController implements NaverMapController {
     markerDraws++;
     overlays = {...overlays, ...added};
   }
+
+  @override
+  double getMeterPerDpAtLatitude({
+    required double latitude,
+    required double zoom,
+  }) =>
+      MathUtil.calcMeterPerDp(latitude, zoom);
 
   @override
   void dispose() {}
