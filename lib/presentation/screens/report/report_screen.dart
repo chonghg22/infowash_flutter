@@ -89,7 +89,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
       final content =
           '[${_selectedType!.label}] ${_contentController.text.trim()}';
       await repo.reportCorrection(
-        id: _submissionId.forContent(content),
+        id: _submissionId.forContent([userId, content]),
         carWashId: widget.carWashId!,
         userId: userId,
         content: content,

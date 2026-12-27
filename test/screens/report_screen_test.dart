@@ -78,9 +78,14 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> logIn(WidgetTester tester) async {
+  Future<void> logIn(
+    WidgetTester tester, [
+    String id = FakeBackend.userId,
+  ]) async {
+    final session = FakeBackend.sessionJson();
+    (session['user'] as Map)['id'] = id;
     await tester.runAsync(() => Supabase.instance.client.auth
-        .recoverSession(jsonEncode(FakeBackend.sessionJson())));
+        .recoverSession(jsonEncode(session)));
     // 브라우저에서 돌아온 링크로 로그인하면 이 이벤트가 온다.
     Supabase.instance.client.auth
         // ignore: invalid_use_of_internal_member
@@ -183,6 +188,51 @@ void main() {
     await submit(tester);
     expect(sent(backend).single['user_id'], FakeBackend.userId);
     expect(find.byType(ReportScreen), findsNothing);
+  });
+
+  for (final wait in [0, 60, 150]) {
+    testWidgets('로그인 창을 닫는 사이 로그인이 끝나도 쓰던 제보는 남는다($wait ms)', (tester) async {
+      await open(tester);
+      await logOut(tester);
+      await submit(tester);
+      await tester.tap(find.text('취소'));
+      await tester.pump();
+      await tester.pump(Duration(milliseconds: wait));
+      await logIn(tester);
+      expect(find.byType(LoginScreen), findsNothing);
+      expectDraftKept(tester);
+    });
+
+    testWidgets('상세에서 취소하는 사이 로그인이 끝나면 상세에 머문다($wait ms)', (tester) async {
+      await openDetail(tester);
+      await tapReport(tester);
+      await tester.tap(find.text('취소'));
+      await tester.pump();
+      await tester.pump(Duration(milliseconds: wait));
+      await logIn(tester);
+      expect(find.byType(LoginScreen), findsNothing);
+      expect(find.byType(ReportScreen), findsNothing);
+      expect(find.byType(DetailScreen), findsOneWidget);
+    });
+  }
+
+  testWidgets('다른 계정으로 바꿔 같은 내용을 보내면 새 id로 보낸다', (tester) async {
+    const other = '22222222-2222-4222-8222-222222222222';
+    final backend = await open(tester);
+    backend.offline('/report');
+    await submit(tester);
+    await logOut(tester);
+    await logIn(tester, other);
+    await submit(tester);
+    await logOut(tester);
+    await logIn(tester);
+    await submit(tester);
+    final rows = sent(backend);
+    expect([for (final row in rows) row['user_id']],
+        [FakeBackend.userId, other, FakeBackend.userId]);
+    expect(rows[1]['id'], isNot(rows[0]['id']));
+    // 처음 계정으로 돌아오면 처음 id를 다시 쓴다.
+    expect(rows[2]['id'], rows[0]['id']);
   });
 
   testWidgets('보낼 때 로그인 갱신이 거절돼도 로그인 없이 보내지 않는다', (tester) async {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -314,6 +315,116 @@ void main() {
         await tester.tap(find.text('취소'));
         await settle(tester);
         expectDraftKept(tester);
+      });
+
+      for (final wait in [0, 60, 150]) {
+        testWidgets('로그인 창을 닫는 사이 로그인이 끝나도 쓰던 화면은 남는다($wait ms)',
+            (tester) async {
+          await open(tester);
+          await pick(tester, [file('a.jpg', jpeg)]);
+          await logOut(tester);
+          await submit(tester);
+          await tester.tap(find.text('취소'));
+          await tester.pump();
+          await tester.pump(Duration(milliseconds: wait));
+          await logIn(tester);
+          expectDraftKept(tester);
+        });
+      }
+
+      /// 응답이 오지 않은 채로 화면만 진행시킨다. settle은 갱신이 끝나기를 기다린다.
+      Future<void> pumpOnly(WidgetTester tester) async {
+        for (var i = 0; i < 8; i++) {
+          await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 5)));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      /// 등록을 누른 뒤 응답을 기다리지 않고 목록으로 나가 검색 칸에 쓰기 시작한다.
+      Future<void> leaveToSearch(WidgetTester tester) async {
+        await tester.pump(const Duration(seconds: 6));
+        await tester.ensureVisible(find.text('리뷰 등록'));
+        await tester.pump();
+        await tester.tap(find.text('리뷰 등록'));
+        await pumpOnly(tester);
+        await tester.binding.handlePopRoute();
+        await pumpOnly(tester);
+        expect(find.byType(ReviewScreen), findsNothing);
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        expect(tester.testTextInput.isVisible, isTrue);
+      }
+
+      void expectUndisturbed(WidgetTester tester) {
+        expect(tester.takeException(), isNull);
+        expect(find.byType(LoginScreen), findsNothing);
+        // 떠난 화면이 다른 화면의 자판을 내리지 않는다.
+        expect(tester.testTextInput.isVisible, isTrue);
+      }
+
+      testWidgets('화면을 나간 뒤 로그인 갱신이 거절되면 아무 일도 하지 않는다', (tester) async {
+        final (backend, inserts) = await open(tester);
+        final gate = Completer<void>();
+        backend.on('/auth/v1/token', (_) async {
+          await gate.future;
+          return jsonResponse(
+            {'error': 'invalid_grant', 'error_description': 'Invalid'},
+            status: 400,
+          );
+        });
+        final expired = FakeBackend.sessionJson()
+          ..['access_token'] =
+              'e30.${base64Url.encode(utf8.encode('{"exp":1}'))}.s';
+        await tester.runAsync(() => Supabase.instance.client.auth
+            .setInitialSession(jsonEncode(expired)));
+        await leaveToSearch(tester);
+        expect(backend.to('/auth/v1/token'), isNotEmpty);
+        gate.complete();
+        await settle(tester);
+        expect(Supabase.instance.client.auth.currentUser, isNull);
+        expectUndisturbed(tester);
+        expect(inserts, isEmpty);
+      });
+
+      testWidgets('화면을 나간 뒤 사진 올리기가 거절되면 아무 일도 하지 않는다', (tester) async {
+        final (backend, inserts) = await open(tester);
+        await pick(tester, [file('a.jpg', jpeg)]);
+        final gate = Completer<void>();
+        backend.on('.jpg', (_) async {
+          await gate.future;
+          await Supabase.instance.client.auth
+              .signOut(scope: SignOutScope.local);
+          return jsonResponse(
+            {'statusCode': '403', 'error': 'Unauthorized', 'message': 'x'},
+            status: 400,
+          );
+        });
+        await leaveToSearch(tester);
+        expect(uploads(backend), isNotEmpty);
+        gate.complete();
+        await settle(tester);
+        expect(Supabase.instance.client.auth.currentUser, isNull);
+        expectUndisturbed(tester);
+        expect(inserts, isEmpty);
+      });
+
+      testWidgets('다른 계정에 다녀와도 처음 올린 사진과 id를 다시 쓴다', (tester) async {
+        final (backend, inserts) = await open(tester, failures: 2);
+        await pick(tester, [file('a.jpg', jpeg)]);
+        await submit(tester);
+        await logOut(tester);
+        await logIn(tester, other);
+        await submit(tester);
+        await logOut(tester);
+        await logIn(tester);
+        await submit(tester);
+        expect(uploads(backend), hasLength(2));
+        expect([for (final row in inserts) row['user_id']],
+            [FakeBackend.userId, other, FakeBackend.userId]);
+        expect(inserts[1]['id'], isNot(inserts[0]['id']));
+        expect(inserts[2]['id'], inserts[0]['id']);
+        expect(inserts[2]['images'], inserts[0]['images']);
       });
 
       testWidgets('같은 계정으로 돌아오면 올린 사진과 id를 다시 쓴다', (tester) async {

@@ -2,12 +2,14 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:infowash/core/router/app_router.dart';
 import 'package:infowash/presentation/screens/auth/login_screen.dart';
 import 'package:infowash/presentation/screens/detail/detail_screen.dart';
 import 'package:infowash/presentation/screens/review/review_screen.dart';
+import 'package:infowash/providers/auth_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../support/fake_backend.dart';
@@ -115,12 +117,13 @@ void main() {
     }
 
     /// 상세 화면에서 로그인 창을 열고 브라우저로 넘어간다.
+    late ProviderContainer container;
     Future<(FakeBackend, MockStreamHandlerEventSink)> leave(
       WidgetTester tester,
     ) async {
       final (backend, sink) = await start(tester);
       FakeLauncher();
-      await pumpApp(tester, location: '/detail/x');
+      container = await pumpApp(tester, location: '/detail/x');
       states(tester, const [AppLifecycleState.resumed]);
       await openSheet(tester);
       await tapLogin(tester);
@@ -198,6 +201,32 @@ void main() {
       await settle(tester);
       await openSheet(tester);
       expect(find.byType(LoginScreen), findsOneWidget);
+      expect(message, findsNothing);
+    });
+
+    void refreshFails() => Supabase.instance.client.auth
+        // ignore: invalid_use_of_internal_member
+        .notifyException(AuthRetryableFetchException(message: 'offline'));
+
+    testWidgets('로그인한 뒤 온 토큰 갱신 오류는 로그인 실패가 아니다', (tester) async {
+      final (_, sink) = await leave(tester);
+      sink.success('$_callback?code=abc');
+      await comeBack(tester);
+      await settle(tester);
+      expect(find.byType(ReviewScreen), findsOneWidget);
+      refreshFails();
+      await settle(tester, 2);
+      expect(container.read(authNotifierProvider).hasError, isFalse);
+    });
+
+    testWidgets('취소한 뒤 온 다른 인증 오류는 로그인 실패가 아니다', (tester) async {
+      final (_, sink) = await leave(tester);
+      sink.success('$_callback?error=access_denied'
+          '&error_description=User+denied+access'
+          '#error=access_denied&error_description=User+denied+access');
+      await comeBack(tester);
+      refreshFails();
+      await settle(tester, 2);
       expect(message, findsNothing);
     });
 

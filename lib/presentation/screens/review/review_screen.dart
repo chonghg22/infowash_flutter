@@ -24,11 +24,10 @@ class _Photo {
   _Photo(this.bytes, this.format);
   final Uint8List bytes;
   final ImageFormat format;
-  String? uploadedUrl;
 
-  /// 올린 사람. 탈퇴하면 그 사람이 올린 사진이 지워지므로, 다른 계정으로 바꿔
-  /// 로그인했으면 새로 올린다.
-  String? uploadedBy;
+  /// 올린 사람의 id → 주소. 탈퇴하면 그 사람이 올린 사진이 지워지므로, 다른 계정으로
+  /// 바꿔 로그인했으면 새로 올린다.
+  final uploadedUrls = <String, String>{};
 }
 
 class ReviewScreen extends ConsumerStatefulWidget {
@@ -129,7 +128,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     final urls = <String>[];
     // 올리는 동안 사진을 빼도 지금 보내는 목록은 바뀌지 않게 복사해 쓴다.
     for (final photo in [..._photos]) {
-      var url = photo.uploadedBy == userId ? photo.uploadedUrl : null;
+      var url = photo.uploadedUrls[userId];
       if (url == null) {
         final path = '${widget.carWashId}/'
             '${DateTime.now().microsecondsSinceEpoch}.${photo.format.extension}';
@@ -138,8 +137,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           photo.bytes,
           fileOptions: FileOptions(contentType: photo.format.contentType),
         );
-        url = photo.uploadedUrl = bucket.getPublicUrl(path);
-        photo.uploadedBy = userId;
+        url = photo.uploadedUrls[userId] = bucket.getPublicUrl(path);
       }
       urls.add(url);
     }

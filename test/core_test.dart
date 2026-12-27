@@ -88,5 +88,7 @@ void main() {
     final first = id.forContent(['좋아요', 5]);
     expect(id.forContent(['좋아요', 5]), first);
     expect(id.forContent(['좋아요', 4]), isNot(first));
+    // 되돌리면 처음 id로 돌아온다. 처음 것이 이미 저장됐을 수 있다.
+    expect(id.forContent(['좋아요', 5]), first);
   });
 }

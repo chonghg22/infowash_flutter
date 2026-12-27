@@ -16,16 +16,11 @@ String randomUuid([Random? random]) {
 ///
 /// 저장은 됐는데 응답만 늦어 실패로 보이면 사용자가 다시 누른다. id가 같으면 서버가
 /// 두 번째를 거절하므로 두 번 등록되지 않는다. 내용을 고치면 새 id를 쓴다.
+///
+/// 고쳤다가 되돌리거나 다른 계정에 다녀오면 처음 id로 돌아온다.
 class SubmissionId {
-  String? _content;
-  String _id = '';
+  final _ids = <String, String>{};
 
-  String forContent(Object content) {
-    final key = jsonEncode(content);
-    if (key != _content) {
-      _content = key;
-      _id = randomUuid();
-    }
-    return _id;
-  }
+  String forContent(Object content) =>
+      _ids.putIfAbsent(jsonEncode(content), randomUuid);
 }

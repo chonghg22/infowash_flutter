@@ -25,6 +25,9 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
+  /// 이 화면의 창. 창이 닫히기 시작하면 didChangeDependencies가 다시 불리는데, 그때
+  /// 다시 계산하면 닫히는 동안 문구가 바뀌므로 처음 값을 둔다.
+  ModalRoute<dynamic>? _route;
   bool _isBottomSheet = false;
 
   // 로그인 이벤트가 이어서 와도 화면을 두 번 닫지 않는다.
@@ -41,11 +44,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_route != null) return;
+    _route = ModalRoute.of(context);
     _isBottomSheet = Navigator.canPop(context);
   }
 
+  /// 이미 닫히는 중이면 false. 이때 또 닫으면 아래에서 쓰던 화면이 닫힌다.
+  bool get _isOnTop => _route?.isCurrent ?? false;
+
   void _close() {
-    if (Navigator.canPop(context)) Navigator.pop(context);
+    if (_isOnTop && Navigator.canPop(context)) Navigator.pop(context);
   }
 
   @override
@@ -59,6 +67,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         if (authState.event == AuthChangeEvent.signedIn ||
             authState.event == AuthChangeEvent.initialSession) {
           _handled = true;
+          // 사용자가 닫은 창이면 다음 화면도 열지 않는다.
+          if (!_isOnTop) return;
           if (widget.onLoginSuccess != null) {
             widget.onLoginSuccess!();
             _close();
