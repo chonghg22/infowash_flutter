@@ -275,6 +275,24 @@ void main() {
     expect(map.controller.cameraUpdates, 1);
   });
 
+  testWidgets('눌러서 위치를 찾은 뒤 먼저 시작한 자동 요청이 실패해도 카드를 띄우지 않는다', (tester) async {
+    await tester.runAsync(FakeBackend.start);
+    final gps = _Gps()..current = () => Completer<Object?>().future;
+    final map = FakeMap();
+    await pumpApp(tester, location: home, base: home, map: map);
+    map.ready();
+    await tester.pump(const Duration(seconds: 4));
+    gps.current = () async => _pos(37.5, 127.0);
+    await tester.tap(find.byTooltip('현재 위치로 이동'));
+    await settle(tester);
+    expect(map.controller.cameraUpdates, 1);
+    await tester.pump(const Duration(seconds: 20));
+    await settle(tester);
+    expect(find.text('현재 위치를 찾지 못했어요'), findsNothing);
+    expect(map.controller.cameraUpdates, 1);
+    await tester.pump(const Duration(minutes: 2));
+  });
+
   testWidgets('지도 화면이 뜨기 전에 난 위치 오류도 알린다', (tester) async {
     await tester.runAsync(FakeBackend.start);
     _Gps().current = () => throw TimeoutException('slow gps');

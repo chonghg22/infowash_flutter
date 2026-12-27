@@ -122,6 +122,25 @@ void main() {
     });
   });
 
+  group('정확도 확인이 2초 걸려도 켠 사람은 Google 경로를 쓴다', () {
+    for (final (name, lastKnown) in [
+      ('첫 위치', null),
+      ('저장된 위치가 있을 때 뒤에서 하는 갱신', _pos(36.0)),
+    ]) {
+      testWidgets(name, (tester) async {
+        final p = phone()
+          ..lastKnown = lastKnown
+          ..gps = _silent
+          ..accuracy = () => Future.delayed(second * 2, () => true);
+        final c = open(tester);
+        await tester.pump(second * 2);
+        await tester.pump(second);
+        expect(p.requests, ['google']);
+        expect(location(c).value?.latitude, 37.5);
+      });
+    }
+  });
+
   group('정확도가 꺼져 있으면 누르지 않은 창을 띄우지 않는다', () {
     testWidgets('앱을 켤 때 첫 위치', (tester) async {
       final p = phone()..turnOff();
@@ -396,6 +415,44 @@ void main() {
       late.complete(_pos(37.5));
       await tester.pump(second);
       expect(location(c).value?.latitude, 37.5);
+    });
+
+    testWidgets('눌러서 찾은 위치를 먼저 시작한 자동 요청의 실패가 지우지 않는다', (tester) async {
+      phone()
+        ..turnOff(dialog: () async => _pos(37.5)) // 수락
+        ..gps = _silent;
+      final c = open(tester);
+      final errors = <Object>[];
+      c.listen(locationNotifierProvider, (_, next) {
+        if (next.hasError) errors.add(next.error!);
+      });
+      await tester.pump(const Duration(seconds: 4));
+      notifier(c).refresh();
+      await tester.pump(second);
+      expect(location(c).value?.latitude, 37.5);
+      await tester.pump(const Duration(seconds: 20));
+      expect(location(c).value?.latitude, 37.5);
+      expect(errors, isEmpty);
+      await drain(tester);
+    });
+
+    testWidgets('다시 찾는 사이 앞선 요청이 찾은 위치를 이번 실패가 지우지 않는다', (tester) async {
+      final late = Completer<Object?>();
+      phone()
+        ..turnOff(dialog: _silent)
+        ..gps = () => late.future;
+      final c = open(tester);
+      await tester.pump(const Duration(seconds: 16));
+      expect(location(c).hasError, isTrue);
+      notifier(c).refresh();
+      await tester.pump(const Duration(seconds: 3));
+      late.complete(_pos(35.0));
+      await tester.pump(second);
+      expect(location(c).value?.latitude, 35.0);
+      await tester.pump(const Duration(seconds: 20));
+      expect(location(c).hasError, isFalse);
+      expect(location(c).value?.latitude, 35.0);
+      await drain(tester);
     });
 
     testWidgets('앞 요청이 곧 끝나면 새로 요청해 이어서 기다린다', (tester) async {

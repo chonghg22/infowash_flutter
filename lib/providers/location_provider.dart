@@ -33,7 +33,11 @@ class LocationNotifier extends AsyncNotifier<Position?> {
       return await _fetch(ask: false);
     } catch (_) {
       // 그사이 사용자가 새로 눌렀으면, 앞선 실패를 알리지 않고 그 결과를 따른다.
-      if (_refreshing == null) rethrow;
+      if (_refreshing == null) {
+        final found = state.hasError ? null : state.valueOrNull;
+        if (found == null) rethrow;
+        return found;
+      }
       await _refreshing;
       if (state.hasError) {
         Error.throwWithStackTrace(state.error!, state.stackTrace!);
@@ -110,9 +114,11 @@ class LocationNotifier extends AsyncNotifier<Position?> {
   /// 띄운다. 그래서 켜져 있을 때와 사용자가 직접 눌렀을 때([ask])만 쓴다.
   Future<Position> _locate({
     required bool ask,
-    Duration checkLimit = const Duration(seconds: 1),
+    Duration? checkLimit,
     Duration limit = _requestLimit,
   }) async {
+    // 자동으로 찾을 때는 늦더라도 확인을 더 기다린다. 모르면 실내에서 못 찾을 수 있다.
+    checkLimit ??= Duration(seconds: ask ? 1 : 3);
     final accuracyOn = await _accuracyOn(checkLimit) ?? false;
     if (ask || accuracyOn) {
       _dialogMayShow = !accuracyOn;
@@ -180,8 +186,7 @@ class LocationNotifier extends AsyncNotifier<Position?> {
       ticks.cancel();
       result.completeError(TimeoutException('위치를 받지 못함', _waitLimit));
     });
-    // 자동으로 찾을 때는 늦더라도 확인을 더 기다린다. 모르면 실내에서 못 찾을 수 있다.
-    _locate(ask: ask, checkLimit: Duration(seconds: ask ? 1 : 3)).then(
+    _locate(ask: ask).then(
       (position) {
         ticks.cancel();
         if (!result.isCompleted) {
@@ -256,7 +261,11 @@ class LocationNotifier extends AsyncNotifier<Position?> {
   Future<Position?> freshPosition() async {
     try {
       const limit = Duration(seconds: 3);
-      return await _locate(ask: false, limit: limit).timeout(limit);
+      return await _locate(
+        ask: false,
+        checkLimit: const Duration(seconds: 1),
+        limit: limit,
+      ).timeout(limit);
     } catch (_) {
       return null;
     }
