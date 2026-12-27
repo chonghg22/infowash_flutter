@@ -4,6 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:infowash/providers/block_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/types.dart';
 
 String _saved(String id, String nickname) =>
     jsonEncode({'id': id, 'nickname': nickname});
@@ -72,4 +76,69 @@ void main() {
     await pumpEventQueue();
     expect(ids(c), ['a']);
   });
+
+  group('저장된 목록을 읽지 못했을 때', () {
+    late _FlakyPrefs prefs;
+    setUp(() {
+      SharedPreferences.resetStatic();
+      prefs = _FlakyPrefs({
+        'flutter.blocked_users': [_saved('a', '작성자A')],
+      });
+      SharedPreferencesStorePlatform.instance = prefs;
+    });
+
+    test('새로 차단하면 다시 읽어 앞서 차단한 사람을 남긴다', () async {
+      prefs.failures = 1;
+      final c = container();
+      c.read(blockListProvider);
+      await pumpEventQueue();
+      expect(ids(c), isEmpty);
+      await c
+          .read(blockListProvider.notifier)
+          .block(const BlockedUser(id: 'b', nickname: '작성자B'));
+      expect(ids(c), ['a', 'b']);
+      expect(prefs.saved, hasLength(2));
+    });
+
+    test('다시 읽어도 실패하면 저장하지 않고 오류를 낸다', () async {
+      prefs.failures = 100;
+      final c = container();
+      await expectLater(
+        c
+            .read(blockListProvider.notifier)
+            .block(const BlockedUser(id: 'b', nickname: '작성자B')),
+        throwsException,
+      );
+      expect(ids(c), isEmpty);
+      expect(prefs.saved, [_saved('a', '작성자A')]);
+    });
+  });
+}
+
+/// 처음 [failures]번은 읽지 못하는 저장소.
+class _FlakyPrefs extends InMemorySharedPreferencesStore {
+  _FlakyPrefs(super.data) : super.withData();
+
+  int failures = 0;
+
+  Object? saved;
+
+  @override
+  Future<Map<String, Object>> getAllWithParameters(
+    GetAllParameters parameters,
+  ) async {
+    final data = await super.getAllWithParameters(parameters);
+    saved ??= data['flutter.blocked_users'];
+    if (failures > 0) {
+      failures--;
+      throw Exception('저장소 오류');
+    }
+    return data;
+  }
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) {
+    saved = value;
+    return super.setValue(valueType, key, value);
+  }
 }

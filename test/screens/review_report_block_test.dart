@@ -41,6 +41,7 @@ void main() {
     Map<String, Object> prefs = const {},
     List<Map<String, dynamic>>? reviews,
     List<Override> overrides = const [],
+    void Function(FakeBackend)? setUp,
   }) async {
     tester.view.physicalSize = size * 3;
     tester.view.devicePixelRatio = 3;
@@ -59,6 +60,7 @@ void main() {
       reviews ??
           [_review('r1', _author, '작성자A'), _review('r2', _other, '작성자B')],
     );
+    setUp?.call(backend);
     await pumpApp(
       tester,
       location: '/detail/x',
@@ -228,6 +230,42 @@ void main() {
       expect(find.byType(DetailScreen), findsOneWidget);
     });
 
+    testWidgets('창이 닫히는 순간 실패해도 알린다', (tester) async {
+      final backend = await open(tester, signedIn: true);
+      final hold = Completer<http.Response>();
+      backend.on('/report', (_) => hold.future);
+      await choose(tester, '리뷰 신고');
+      await pick(tester, '기타');
+      await tester.tap(find.text('신고하기'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(const Offset(200, 20));
+      await tester.pump();
+      hold.completeError(http.ClientException('offline'));
+      await tester.runAsync(FakeBackend.idle);
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(sheet, findsOneWidget, reason: '아직 닫히는 중이어야 한다');
+      await settle(tester);
+      expect(sheet, findsNothing);
+      expect(find.textContaining('접수하지 못했어요. 네트워크'), findsOneWidget);
+      expect(find.byType(DetailScreen), findsOneWidget);
+    });
+
+    testWidgets('창이 닫힌 뒤 로그인이 풀렸으면 로그인 창 대신 알린다', (tester) async {
+      final backend = await open(tester, signedIn: true);
+      final hold = Completer<http.Response>();
+      backend.on('/report', (_) => hold.future);
+      await choose(tester, '리뷰 신고');
+      await pick(tester, '기타');
+      await tester.tap(find.text('신고하기'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(const Offset(200, 20));
+      await logOut(tester);
+      hold.complete(jsonResponse({'message': 'JWT expired'}, status: 401));
+      await settle(tester);
+      expect(find.byType(LoginScreen), findsNothing);
+      expect(find.textContaining('접수하지 못했어요. 로그인이 만료됐어요'), findsOneWidget);
+    });
+
     testWidgets('로그인하지 않았으면 로그인한 뒤 신고 창이 열린다', (tester) async {
       final backend = await open(tester);
       await choose(tester, '작성자 신고');
@@ -355,6 +393,96 @@ void main() {
       expect(find.text('차단한 작성자의 리뷰 3개를 숨겼어요'), findsOneWidget);
       expect(find.text('작성자A의 글'), findsNothing);
       expect(find.textContaining('의 글'), findsNWidgets(5));
+    });
+
+    /// 최신순 [all]을 요청한 범위만큼 준다.
+    void pages(FakeBackend backend, List<Map<String, dynamic>> all) =>
+        backend.on('/review', (req) {
+          final q = req.url.queryParameters;
+          return jsonResponse(all
+              .skip(int.parse(q['offset'] ?? '0'))
+              .take(int.parse(q['limit']!))
+              .toList());
+        });
+
+    List<Map<String, dynamic>> many(int fromA, int fromB) => [
+          for (var i = 0; i < fromA; i++) _review('a$i', _author, '작성자A'),
+          for (var i = 0; i < fromB; i++) _review('b$i', _other, '작성자$i'),
+        ];
+    final blockedA = {
+      'blocked_users': [
+        jsonEncode({'id': _author, 'nickname': '작성자A'}),
+      ],
+    };
+
+    testWidgets('차단한 사람의 리뷰가 앞을 채워도 다섯 개가 찰 때까지 더 받는다', (tester) async {
+      final backend = await open(
+        tester,
+        size: const Size(411, 2400),
+        prefs: blockedA,
+        setUp: (b) => pages(b, many(19, 10)),
+      );
+      expect(find.textContaining('의 글'), findsNWidgets(5));
+      expect(backend.to('/review'), hasLength(2));
+    });
+
+    testWidgets('지금 막 차단해서 모자라도 이어서 받는다', (tester) async {
+      final backend = await open(
+        tester,
+        size: const Size(411, 2400),
+        setUp: (b) => pages(b, many(20, 6)),
+      );
+      expect(backend.to('/review'), hasLength(1));
+      await tester.tap(menuOf('작성자A').first);
+      await settle(tester, 4);
+      await tester.tap(find.text('작성자 차단'));
+      await settle(tester);
+      await tester.tap(find.text('차단'));
+      await settle(tester);
+      expect(find.text('차단한 작성자의 리뷰 20개를 숨겼어요'), findsOneWidget);
+      expect(find.textContaining('의 글'), findsNWidgets(5));
+      expect(backend.to('/review'), hasLength(2));
+    });
+
+    testWidgets('모두 차단한 사람의 리뷰여도 요청은 다섯 번에서 멈춘다', (tester) async {
+      final backend = await open(
+        tester,
+        prefs: blockedA,
+        setUp: (b) => pages(b, many(300, 5)),
+      );
+      await settle(tester);
+      expect(backend.to('/review'), hasLength(5));
+      expect(find.text('차단한 작성자의 리뷰 100개를 숨겼어요'), findsOneWidget);
+    });
+
+    testWidgets('차단이 없으면 한 번만 받는다', (tester) async {
+      final backend = await open(
+        tester,
+        setUp: (b) => pages(b, many(0, 60)),
+      );
+      expect(backend.to('/review'), hasLength(1));
+    });
+
+    testWidgets('이어서 받지 못하면 이미 받은 리뷰는 그대로 둔다', (tester) async {
+      final backend = await open(
+        tester,
+        size: const Size(411, 2400),
+        setUp: (b) => pages(b, [
+          _review('b0', _other, '작성자B'),
+          ...many(19, 0),
+          _review('b1', _other, '작성자B'),
+        ]),
+      );
+      backend.offline('/review');
+      await tester.tap(menuOf('작성자A').first);
+      await settle(tester, 4);
+      await tester.tap(find.text('작성자 차단'));
+      await settle(tester);
+      await tester.tap(find.text('차단'));
+      await settle(tester);
+      expect(find.text('작성자B의 글'), findsOneWidget);
+      expect(find.text('차단한 작성자의 리뷰 19개를 숨겼어요'), findsOneWidget);
+      expect(find.text('리뷰를 불러오지 못했어요'), findsNothing);
     });
 
     testWidgets('저장하지 못하면 숨기지 않고 알린다', (tester) async {

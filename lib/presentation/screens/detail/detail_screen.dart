@@ -139,7 +139,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     final id = detailAsync.valueOrNull?.id ?? widget.id;
     final reviewAsync = ref.watch(reviewListProvider(id));
     final myId = ref.watch(currentUserProvider.select((u) => u?.id));
-    final blockedIds = {for (final u in ref.watch(blockListProvider)) u.id};
+    final blocked = ref.watch(blockListProvider);
     final isFav = ref.watch(isFavoriteProvider(id)) ||
         ref.watch(isFavoriteProvider(widget.id));
 
@@ -425,17 +425,18 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                                   ),
                                 );
                               }
-                              // 내 리뷰는 차단한 적이 있어도 숨기지 않는다.
                               final shown = reviews
-                                  .where((r) =>
-                                      r.userId == myId ||
-                                      !blockedIds.contains(r.userId))
+                                  .where((r) => !isHiddenReview(
+                                        r,
+                                        blocked: blocked,
+                                        myId: myId,
+                                      ))
                                   .toList();
                               final hidden = reviews.length - shown.length;
                               return Column(
                                 children: [
                                   if (hidden > 0) _HiddenReviews(count: hidden),
-                                  for (final r in shown.take(5))
+                                  for (final r in shown.take(shownReviews))
                                     _ReviewTile(
                                       key: ValueKey(r.id),
                                       review: r,

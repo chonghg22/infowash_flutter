@@ -64,6 +64,9 @@ class _ReviewReportFormState extends ConsumerState<_ReviewReportForm> {
   void _askLogin() =>
       showLoginBottomSheet(context, message: reviewReportLoginMessage);
 
+  /// 이 창이 맨 위에 있는지. 닫히는 중이면 false.
+  bool get _isOpen => mounted && (ModalRoute.of(context)?.isCurrent ?? false);
+
   Future<void> _send() async {
     final reason = _reason;
     if (_isSending || reason == null) return;
@@ -78,7 +81,7 @@ class _ReviewReportFormState extends ConsumerState<_ReviewReportForm> {
     try {
       final userId = await signedInUserId(client);
       if (userId == null) {
-        if (mounted) _askLogin();
+        _loginExpired(messenger);
         return;
       }
       if (userId == review.userId) {
@@ -94,15 +97,13 @@ class _ReviewReportFormState extends ConsumerState<_ReviewReportForm> {
         reason: reason,
       );
       // 이미 닫히는 중이면 또 닫지 않는다. 아래에 있는 상세 화면이 닫힌다.
-      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
-        Navigator.pop(context);
-      }
+      if (mounted && _isOpen) Navigator.pop(context);
       messenger.showSnackBar(
         const SnackBar(content: Text('신고가 접수되었습니다. 운영팀이 확인합니다.')),
       );
     } catch (e) {
-      if (mounted && client.auth.currentUser == null) {
-        _askLogin();
+      if (client.auth.currentUser == null) {
+        _loginExpired(messenger);
       } else {
         _fail(messenger, '접수하지 못했어요. ${userErrorMessage(e)}');
       }
@@ -111,9 +112,17 @@ class _ReviewReportFormState extends ConsumerState<_ReviewReportForm> {
     }
   }
 
-  /// 알림줄은 이 창에 가려지므로 창 안에 적는다.
+  void _loginExpired(ScaffoldMessengerState messenger) {
+    if (_isOpen) {
+      _askLogin();
+    } else {
+      _fail(messenger, '접수하지 못했어요. 로그인이 만료됐어요. 다시 로그인해 주세요.');
+    }
+  }
+
+  /// 알림줄은 이 창에 가려지므로 창 안에 적는다. 닫히는 중이면 알림줄로 알린다.
   void _fail(ScaffoldMessengerState messenger, String message) {
-    if (mounted) {
+    if (_isOpen) {
       setState(() => _error = message);
     } else {
       messenger.showSnackBar(SnackBar(content: Text(message)));

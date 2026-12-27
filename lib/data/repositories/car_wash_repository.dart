@@ -4,6 +4,9 @@ import '../models/car_wash.dart';
 import '../models/review.dart';
 import 'review_repository.dart' show isAlreadySaved;
 
+/// 한 번에 받는 리뷰 수
+const reviewPageSize = 20;
+
 class CarWashRepository {
   CarWashRepository(this._client);
 
@@ -152,14 +155,16 @@ class CarWashRepository {
   }
 
   /// 세차장 리뷰 목록 조회
-  Future<List<Review>> getReviews(String carWashId) async {
+  /// 최신순 [page]번째 묶음(0부터). 한 묶음은 [reviewPageSize]개.
+  Future<List<Review>> getReviews(String carWashId, {int page = 0}) async {
     final data = await _client
         .schema(_schema)
         .from('review')
         .select()
         .eq('car_wash_id', carWashId)
         .order('created_at', ascending: false)
-        .limit(20);
+        .order('id', ascending: true)
+        .range(page * reviewPageSize, (page + 1) * reviewPageSize - 1);
 
     return (data as List<dynamic>)
         .map((e) => Review.fromJson(e as Map<String, dynamic>))
