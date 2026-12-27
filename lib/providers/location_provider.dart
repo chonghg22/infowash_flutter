@@ -75,9 +75,6 @@ class LocationNotifier extends AsyncNotifier<Position?> {
   static bool _isGranted(LocationPermission p) =>
       p == LocationPermission.always || p == LocationPermission.whileInUse;
 
-  /// 화면에 이미 알린 오류. 홈 화면은 탭을 옮기면 새로 만들어지므로 여기에 둔다.
-  Object? shownError;
-
   Future<void>? _refreshing;
 
   /// 위치 새로고침. 이미 하는 중이면 그 결과를 기다린다.

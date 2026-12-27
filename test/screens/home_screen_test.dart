@@ -3,11 +3,11 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:infowash/core/router/app_router.dart';
+import 'package:infowash/presentation/screens/auth/login_screen.dart';
 import 'package:infowash/presentation/screens/home/home_screen.dart';
 import 'package:infowash/presentation/screens/list/list_screen.dart';
 import 'package:infowash/providers/car_wash_provider.dart';
@@ -475,7 +475,7 @@ void main() {
 
     for (final (name, zoomedIn) in [
       ('넓힌 채 탭을 옮겼다 돌아오면 10km 그대로다', false),
-      ('넓힌 뒤 손으로 확대했으면 돌아왔을 때 내 위치부터 본다', true),
+      ('넓힌 뒤 손으로 확대했으면 돌아와도 확대한 그대로다', true),
     ]) {
       testWidgets(name, (tester) async {
         final backend = (await tester.runAsync(FakeBackend.start))!;
@@ -494,12 +494,7 @@ void main() {
 
         c.read(appRouterProvider).go('/list');
         await settle(tester);
-        // 새로 만들어진 지도는 기본 자리에서 시작한다.
-        map.controller.position = const NCameraPosition(
-            target: NLatLng(37.5665, 126.978), zoom: 12);
         c.read(appRouterProvider).go(home);
-        await settle(tester);
-        map.ready();
         await settle(tester);
         final position = map.controller.position;
         expect(position.target.latitude, closeTo(37.5, 1e-6));
@@ -912,5 +907,316 @@ void main() {
       isSemantics(isButton: true, hasTapAction: true),
     );
     handle.dispose();
+  });
+
+  group('다른 탭에 다녀오기', () {
+    final cover = find.byKey(const ValueKey('map_cover'));
+
+    /// 지도까지 다 나온 상태로 연다.
+    Future<(FakeBackend, _Gps, FakeMap, Future<void> Function(String))> open(
+      WidgetTester tester, {
+      void Function(_Gps gps)? gps,
+      bool drawn = true,
+    }) async {
+      final backend = (await tester.runAsync(FakeBackend.start))!;
+      backend.json('/rpc/get_nearby_car_washes', [carWashRow('a')]);
+      final phone = _Gps();
+      gps?.call(phone);
+      final map = FakeMap();
+      final c = await pumpApp(tester, location: home, base: home, map: map);
+      map.ready();
+      if (drawn) map.loaded();
+      await settle(tester);
+      return (
+        backend,
+        phone,
+        map,
+        (String path) async {
+          c.read(appRouterProvider).go(path);
+          await settle(tester);
+        }
+      );
+    }
+
+    testWidgets('지도를 새로 만들지 않아 바탕이 다시 덮이지 않고 보던 자리 그대로다', (tester) async {
+      final (backend, _, map, go) = await open(tester);
+      map.drag(35.1, 129.0);
+      await settle(tester);
+      final state = tester.state(find.byType(HomeScreen));
+      final moves = map.controller.cameraUpdates;
+      final searches = backend.to('/rpc/get_nearby_car_washes').length;
+      for (final tab in ['목록', '즐겨찾기', '목록']) {
+        await tester.tap(find.text(tab));
+        await settle(tester);
+        expect(find.byType(HomeScreen), findsNothing);
+        await tester.tap(find.text('지도'));
+        await tester.pump();
+        expect(cover, findsNothing);
+        await settle(tester);
+        expect(tester.state(find.byType(HomeScreen)), same(state));
+      }
+      expect(map.controller.position.target.latitude, 35.1);
+      expect(map.controller.cameraUpdates, moves);
+      expect(backend.to('/rpc/get_nearby_car_washes'), hasLength(searches));
+      expect(find.text('지도 중심 3km · 1곳'), findsOneWidget);
+    });
+
+    testWidgets('목록은 올 때마다 새로 만들어 지도에서 고른 조건을 보여 준다', (tester) async {
+      final (_, _, _, go) = await open(tester);
+      final c = ProviderScope.containerOf(tester.element(find.byType(HomeScreen)));
+      await go('/list');
+      await tester.enterText(find.byType(TextField), '워시');
+      await settle(tester, 20);
+      await go(home);
+      c.read(listFilterStateProvider.notifier).state =
+          const ListFilterState(selectedCity: '제주');
+      await go('/list');
+      expect(find.byType(ListScreen, skipOffstage: false), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
+    });
+
+    testWidgets('숨은 지도는 누를 수도 화면 읽기로 읽을 수도 없다', (tester) async {
+      final handle = tester.ensureSemantics();
+      final (_, _, _, go) = await open(tester);
+      expect(find.semantics.byLabel('세차장 검색'), findsOne);
+      await go('/favorite');
+      expect(find.byType(HomeScreen, skipOffstage: false), findsOneWidget);
+      expect(find.semantics.byLabel('세차장 검색'), findsNothing);
+      expect(
+        find.byTooltip('현재 위치로 이동', skipOffstage: false).hitTestable(),
+        findsNothing,
+      );
+      handle.dispose();
+    });
+
+    testWidgets('숨은 동안 온 위치는 돌아온 뒤에 따라간다', (tester) async {
+      final fix = Completer<Object?>();
+      final (backend, _, map, go) = await open(
+        tester,
+        gps: (g) => g
+          ..lastKnown = _pos(35.1, 129.0)
+          ..current = () => fix.future,
+      );
+      await go('/list');
+      final moves = map.controller.cameraUpdates;
+      final searches = backend.to('/rpc/get_nearby_car_washes').length;
+      fix.complete(_pos(37.5, 127.0));
+      await settle(tester);
+      expect(map.controller.cameraUpdates, moves);
+      expect(backend.to('/rpc/get_nearby_car_washes'), hasLength(searches));
+      await go(home);
+      expect(map.controller.cameraUpdates, moves + 1);
+      expect(map.controller.position.target.latitude, 37.5);
+      expect(find.text('반경 3km · 1곳'), findsOneWidget);
+    });
+
+    testWidgets('현재 위치를 찾는 중에 떠나면 돌아온 뒤에 옮긴다', (tester) async {
+      final fix = Completer<Object?>();
+      final (_, gps, map, go) = await open(tester);
+      gps.current = () => fix.future;
+      await tester.tap(find.byTooltip('현재 위치로 이동'));
+      await settle(tester);
+      await go('/list');
+      final moves = map.controller.cameraUpdates;
+      fix.complete(_pos(35.1, 129.0));
+      await settle(tester);
+      expect(map.controller.cameraUpdates, moves);
+      await go(home);
+      expect(map.controller.position.target.latitude, 35.1);
+    });
+
+    testWidgets('숨은 동안 위치가 거부돼도 다른 탭 위에 창을 띄우지 않는다', (tester) async {
+      final answer = Completer<Object?>();
+      final (_, gps, _, go) = await open(tester);
+      gps
+        ..lastKnown = null
+        ..current = () => answer.future;
+      await tester.tap(find.byTooltip('현재 위치로 이동'));
+      await settle(tester);
+      await go('/list');
+      answer.completeError(PlatformException(code: 'PERMISSION_DENIED'));
+      await settle(tester);
+      expect(find.byType(BottomSheet), findsNothing);
+      gps.permission = 1;
+      final c = ProviderScope.containerOf(tester.element(find.byType(ListScreen)));
+      await c.read(locationNotifierProvider.notifier).refresh();
+      await settle(tester);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('이미 본 위치 실패 카드와 검색 실패 띠는 되풀이하지 않는다', (tester) async {
+      final (backend, gps, map, go) = await open(tester);
+      gps
+        ..lastKnown = null
+        ..current = () => throw TimeoutException('slow gps');
+      backend.offline('/rpc/get_nearby_car_washes');
+      await tester.tap(find.byTooltip('현재 위치로 이동'));
+      map.drag(35.1, 129.0);
+      await settle(tester);
+      expect(find.text('현재 위치를 찾지 못했어요'), findsOneWidget);
+      expect(find.byType(SnackBar), findsOneWidget);
+      await go('/favorite');
+      await go(home);
+      expect(find.text('현재 위치를 찾지 못했어요'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(
+        find.textContaining('다시 시도', findRichText: true),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('검색에 실패한 채 다녀오면 다시 찾는다', (tester) async {
+      final (backend, _, map, go) = await open(tester);
+      backend.offline('/rpc/get_nearby_car_washes');
+      map.drag(35.1, 129.0);
+      await settle(tester);
+      await go('/list');
+      backend.json('/rpc/get_nearby_car_washes', [carWashRow('b')]);
+      await go(home);
+      expect(find.text('지도 중심 3km · 1곳'), findsOneWidget);
+    });
+
+    testWidgets('그림이 나오기 전에 떠났으면 돌아와서 2초를 다시 기다린다', (tester) async {
+      final (_, _, map, go) = await open(tester, drawn: false);
+      await go('/list');
+      await tester.pump(const Duration(seconds: 10));
+      await go(home);
+      expect(cover, findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(cover, findsNothing);
+      expect(map.controller.cameraUpdates, 1);
+    });
+
+    testWidgets('다른 탭에서 뒤로 가면 지도로 가지 않고 앱을 나간다', (tester) async {
+      final (_, _, _, go) = await open(tester);
+      final calls = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          calls.add(call.method);
+          return null;
+        },
+      );
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      await go('/list');
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(calls, contains('SystemNavigator.pop'));
+      expect(find.byType(ListScreen), findsOneWidget);
+    });
+
+    testWidgets('검색창으로 연 목록에서 뒤로 가면 지도로 돌아온다', (tester) async {
+      await open(tester);
+      final state = tester.state(find.byType(HomeScreen));
+      await tester.tap(find.text('세차장 검색'));
+      await settle(tester);
+      expect(find.byType(ListScreen), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(find.byType(ListScreen), findsNothing);
+      expect(tester.state(find.byType(HomeScreen)), same(state));
+      expect(cover, findsNothing);
+
+      // 검색창으로 연 목록에서 탭을 옮겨 다녀도 지도로 돌아온다.
+      await tester.tap(find.text('세차장 검색'));
+      await settle(tester);
+      await tester.tap(find.text('즐겨찾기'));
+      await settle(tester);
+      await tester.tap(find.text('지도'));
+      await settle(tester);
+      expect(find.byType(ListScreen), findsNothing);
+      expect(tester.state(find.byType(HomeScreen)), same(state));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('검색창으로 연 목록에서는 목록 탭이 켜지고, 지도 탭을 누르면 돌아온다', (tester) async {
+      await open(tester);
+      final state = tester.state(find.byType(HomeScreen));
+      int lit() => tester
+          .widget<BottomNavigationBar>(find.byType(BottomNavigationBar))
+          .currentIndex;
+      expect(lit(), 0);
+      await tester.tap(find.text('세차장 검색'));
+      await settle(tester);
+      expect(lit(), 1);
+      await tester.tap(find.text('지도'));
+      await settle(tester);
+      expect(lit(), 0);
+      expect(find.byType(ListScreen), findsNothing);
+      expect(tester.state(find.byType(HomeScreen)), same(state));
+
+      // 이미 목록이므로 목록 탭은 아무 일도 하지 않고, 뒤로 가면 지도다.
+      await tester.tap(find.text('세차장 검색'));
+      await settle(tester);
+      await tester.tap(find.text('목록'));
+      await settle(tester);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(lit(), 0);
+      expect(find.byType(ListScreen), findsNothing);
+      expect(tester.state(find.byType(HomeScreen)), same(state));
+    });
+
+    for (final (name, opener, type) in [
+      ('검색창으로 연 목록', find.text('세차장 검색'), ListScreen),
+      ('로그인 창', find.byTooltip('로그인'), LoginScreen),
+    ]) {
+      testWidgets('$name을 둔 채 탭을 옮겼다 돌아오면 처음부터 지도만 보인다', (tester) async {
+        await open(tester);
+        await tester.tap(opener);
+        await settle(tester);
+        expect(find.byType(type), findsOneWidget);
+        await tester.tap(find.text('즐겨찾기'));
+        await settle(tester);
+        await tester.tap(find.text('지도'));
+        await tester.pump();
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(find.byType(type), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('숨은 지도에는 키보드 포커스가 가지 않고, 돌아오면 다시 간다', (tester) async {
+      final (_, _, _, go) = await open(tester);
+      Future<int> visits() async {
+        var n = 0;
+        for (var i = 0; i < 30; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          final at = FocusManager.instance.primaryFocus?.context;
+          if (at?.findAncestorWidgetOfExactType<HomeScreen>() != null) n++;
+        }
+        return n;
+      }
+
+      await go('/list');
+      expect(await visits(), 0);
+      await go(home);
+      expect(await visits(), greaterThan(0));
+    });
+
+    testWidgets('숨은 동안 검색이 실패하면 띠 없이 다시 시도 표시만 남긴다', (tester) async {
+      final (backend, _, map, go) = await open(tester);
+      final answer = Completer<http.Response>();
+      backend.on('/rpc/get_nearby_car_washes', (_) => answer.future);
+      map.drag(35.1, 129.0);
+      await settle(tester);
+      await go('/list');
+      backend.offline('/rpc/get_nearby_car_washes');
+      answer.completeError(http.ClientException('offline'));
+      await settle(tester);
+      expect(find.byType(SnackBar, skipOffstage: false), findsNothing);
+      await go(home);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(
+        find.textContaining('다시 시도', findRichText: true),
+        findsOneWidget,
+      );
+    });
   });
 }

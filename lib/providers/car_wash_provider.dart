@@ -65,9 +65,6 @@ final mapSearchParamsProvider = StateProvider<MapSearchParams?>(
   (ref) => null,
 );
 
-/// '10km까지 넓히기'로 보고 있는지.
-final mapWidenedProvider = StateProvider<bool>((ref) => false);
-
 /// 지도에서 한 번에 받는 최대 수. 이만큼 왔으면 주변에 더 있을 수 있다.
 const mapResultLimit = 20;
 
