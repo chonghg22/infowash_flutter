@@ -88,6 +88,11 @@ kotlin {
     }
 }
 
+dependencies {
+    // 위치 정확도 상태 확인(MainActivity). geolocator와 네이버 지도가 이미 쓰는 것과 같은 버전이다.
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+}
+
 flutter {
     source = "../.."
 }

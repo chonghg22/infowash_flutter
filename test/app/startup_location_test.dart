@@ -19,9 +19,10 @@ void main() {
     }
 
     var requests = 0;
+    final map = Completer<Object?>();
     mock('com.llfbandit.app_links/messages', (_) async => null);
     mock('com.llfbandit.app_links/events', (_) async => null);
-    mock('flutter_naver_map_sdk', (_) async => null);
+    mock('flutter_naver_map_sdk', (_) => map.future);
     mock('flutter.baseflow.com/geolocator', (call) async {
       if (call.method == 'getCurrentPosition') {
         requests++;
@@ -46,6 +47,13 @@ void main() {
         app.main,
         () => MockClient((_) => Completer<http.Response>().future),
       );
+      // 지도가 준비되기를 기다리는 동안 이미 요청한다.
+      for (var i = 0; i < 100 && requests == 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(requests, 1);
+      expect(find.byType(app.InfoWashApp), findsNothing);
+      map.complete();
       for (var i = 0; i < 100; i++) {
         if (find.byType(app.InfoWashApp).evaluate().isNotEmpty) break;
         await Future<void>.delayed(const Duration(milliseconds: 50));
