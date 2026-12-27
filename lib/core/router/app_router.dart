@@ -139,7 +139,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(routes: [
             GoRoute(
               path: AppRoutes.list,
-              builder: (context, state) => const ListScreen(),
+              builder: (context, state) =>
+                  const CoveredBackScope(child: ListScreen()),
             ),
           ]),
           StatefulShellBranch(routes: [

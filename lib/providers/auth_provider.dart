@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -77,13 +77,31 @@ Future<String> _ensureUserProfile(SupabaseClient client, String userId) async {
 
 // ── AuthNotifier ──────────────────────────────────────────────────────────────
 class AuthNotifier extends Notifier<AsyncValue<User?>> {
+  /// 브라우저를 여는 중. 이때 풀면 로그인을 또 시작할 수 있다.
+  bool _opening = false;
+
+  /// 여는 중에 다른 앱(브라우저)이 앞으로 왔는지
+  bool _leftWhileOpening = false;
+
   @override
   AsyncValue<User?> build() {
+    // 브라우저에서 돌아온 것은 여기서 본다. 로그인 화면이 보면, 탭을 옮겨 로그인
+    // 창이 닫혔을 때 진행 표시를 풀 곳이 없다.
+    final lifecycle = AppLifecycleListener(
+      onHide: () => _leftWhileOpening = _opening,
+      onResume: () {
+        if (!_opening) _resetIfLoading();
+      },
+    );
+    ref.onDispose(lifecycle.dispose);
     final user = Supabase.instance.client.auth.currentUser;
     return AsyncValue.data(user);
   }
 
   Future<void> signInWithKakao() async {
+    if (_opening) return;
+    _opening = true;
+    _leftWhileOpening = false;
     state = const AsyncValue.loading();
     try {
       // redirectTo: Supabase가 카카오 인증 처리 완료 후 앱으로 돌아올 딥링크
@@ -98,14 +116,21 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
       );
       if (!opened) throw Exception('로그인 창을 열지 못했습니다.');
       // 브라우저가 열리고 즉시 반환됨 — 실제 로그인 완료는 authSessionProvider가 감지
-      // 상태를 즉시 리셋하지 않고 loading 유지 (LoginScreen이 resume 시 리셋)
+      // 상태를 즉시 리셋하지 않고 loading 유지 (앱으로 돌아오면 리셋)
+      _opening = false;
+      // 열었다는 답보다 먼저 돌아와 있으면 돌아올 때 풀지 못했으므로 지금 푼다.
+      if (_leftWhileOpening &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _resetIfLoading();
+      }
     } catch (e, st) {
+      _opening = false;
       state = AsyncValue.error(e, st);
     }
   }
 
   /// 브라우저에서 복귀했지만 로그인하지 않은 경우 상태 초기화
-  void resetIfNotSignedIn() {
+  void _resetIfLoading() {
     if (state is AsyncLoading) {
       final user = Supabase.instance.client.auth.currentUser;
       state = AsyncValue.data(user);

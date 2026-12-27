@@ -40,6 +40,18 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
   static const _wideZoom = 10.2;
   static const _wideRadiusM = 10000;
 
+  /// 상단 검색창: 위 여백, 높이, 아래 카드와의 최소 간격
+  static const _searchBarTop = 12.0;
+  static const _searchBarHeight = 48.0;
+  static const _searchBarGap = 8.0;
+
+  /// 카드 위 줄(세차장 수, 현재 위치 버튼)의 높이와 카드와의 간격
+  static const _aboveCardHeight = 48.0;
+  static const _aboveCardGap = 4.0;
+
+  /// 위 줄을 남기면 안내 카드가 이보다 낮아질 때 그 줄을 숨기고 자리를 카드에 준다.
+  static const _minGuideHeight = 160.0;
+
   NaverMapController? _mapController;
   CarWash? _selectedCarWash;
 
@@ -600,6 +612,11 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
             ? 40.0
             : 100.0;
 
+    final searchBarBottom =
+        MediaQuery.paddingOf(context).top + _searchBarTop + _searchBarHeight;
+    double roomBelowSearch(BoxConstraints box) =>
+        box.maxHeight - searchBarBottom - _searchBarGap;
+
     final scaffold = Scaffold(
       body: Stack(
         children: [
@@ -660,7 +677,7 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
           // ── 상단 검색바 + 로그인 아이콘 ───────────────────────────────────
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.fromLTRB(16, _searchBarTop, 16, 0),
               child: Row(
                 children: [
                   Expanded(
@@ -669,7 +686,7 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
                       child: GestureDetector(
                         onTap: () => context.push('/list'),
                         child: Container(
-                          height: 48,
+                          height: _searchBarHeight,
                           padding:
                               const EdgeInsets.symmetric(horizontal: 16),
                           decoration: BoxDecoration(
@@ -726,73 +743,97 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
             ),
 
           // ── 하단: 세차장 수 · 현재 위치 버튼 · 안내 카드 ────────────────────
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: bottomOffset,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.bottomLeft,
-                        // 위치를 정하기 전의 결과는 기본 자리(서울시청) 주변이라
-                        // 내 주변으로 오해하지 않게 숨긴다.
-                        child: askFirst
-                            ? const SizedBox.shrink()
-                            : location.isLoading
-                                ? const _LocatingBadge()
-                                : nearbyAsync.when(
-                                    data: (list) => list.isEmpty || params == null
-                                        ? const SizedBox.shrink()
-                                        : _CountBadge(
-                                            count: list.length,
-                                            radiusKm: params.radiusKm.toInt(),
-                                            atMyLocation: atMyLocation,
+          Positioned.fill(
+            child: LayoutBuilder(builder: (context, box) {
+              final room = roomBelowSearch(box) - bottomOffset;
+              // 가로 화면처럼 낮은 화면에서는 카드가 검색창을 덮지 않는 것이 먼저다.
+              final cardRoom = room - _aboveCardHeight - _aboveCardGap;
+              final showAboveCard = selectedCarWash != null
+                  ? room >= _aboveCardHeight
+                  : guideCard == null || cardRoom >= _minGuideHeight;
+              return Stack(children: [
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: bottomOffset,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (showAboveCard)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.bottomLeft,
+                                // 위치를 정하기 전의 결과는 기본 자리(서울시청) 주변이라
+                                // 내 주변으로 오해하지 않게 숨긴다.
+                                child: askFirst
+                                    ? const SizedBox.shrink()
+                                    : location.isLoading
+                                        ? const _LocatingBadge()
+                                        : nearbyAsync.when(
+                                            data: (list) => list.isEmpty || params == null
+                                                ? const SizedBox.shrink()
+                                                : _CountBadge(
+                                                    count: list.length,
+                                                    radiusKm: params.radiusKm.toInt(),
+                                                    atMyLocation: atMyLocation,
+                                                  ),
+                                            loading: () => const _Searching(),
+                                            error: (_, __) => nearbyAsync.isLoading
+                                                ? const _Searching()
+                                                : _failureStrip != null
+                                                    ? const SizedBox.shrink()
+                                                    : _RetryBadge(onTap: _retrySearch),
                                           ),
-                                    loading: () => const _Searching(),
-                                    error: (_, __) => nearbyAsync.isLoading
-                                        ? const _Searching()
-                                        : _failureStrip != null
-                                            ? const SizedBox.shrink()
-                                            : _RetryBadge(onTap: _retrySearch),
-                                  ),
-                      ),
-                    ),
-                    FloatingActionButton.small(
-                      heroTag: 'location_fab',
-                      backgroundColor: Colors.white,
-                      foregroundColor: AppTheme.primary,
-                      elevation: 4,
-                      tooltip: '현재 위치로 이동',
-                      onPressed: _goToMyLocation,
-                      child: const Icon(Icons.my_location, size: 20),
-                    ),
-                  ],
-                ),
-                if (guideCard != null) ...[
-                  const SizedBox(height: 4),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.sizeOf(context).height * 0.55,
-                    ),
-                    child: guideCard,
+                              ),
+                            ),
+                            FloatingActionButton.small(
+                              heroTag: 'location_fab',
+                              backgroundColor: Colors.white,
+                              foregroundColor: AppTheme.primary,
+                              elevation: 4,
+                              tooltip: '현재 위치로 이동',
+                              onPressed: _goToMyLocation,
+                              child: const Icon(Icons.my_location, size: 20),
+                            ),
+                          ],
+                        ),
+                      if (guideCard != null) ...[
+                        if (showAboveCard)
+                          const SizedBox(height: _aboveCardGap),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: math.max(
+                              0,
+                              math.min(
+                                MediaQuery.sizeOf(context).height * 0.55,
+                                showAboveCard ? cardRoom : room,
+                              ),
+                            ),
+                          ),
+                          child: guideCard,
+                        ),
+                      ],
+                    ],
                   ),
-                ],
-              ],
-            ),
+                ),
+              ]);
+            }),
           ),
 
           // ── 선택된 세차장 미니 카드 ────────────────────────────────────────
           if (selectedCarWash != null)
             LayoutBuilder(builder: (context, box) {
               // 글자를 키우면 '상세 보기'까지 보이도록 처음 높이도 키운다.
-              final initial = (cardHeight / box.maxHeight).clamp(0.22, 0.9);
-              final expanded = math.max(0.45, initial);
+              // 자리가 모자라면 검색창 아래까지만 쓰고 카드 안에서 스크롤한다.
+              final most = roomBelowSearch(box) / box.maxHeight;
+              final initial = math
+                  .min(cardHeight / box.maxHeight, most)
+                  .clamp(0.22, 0.9);
+              final expanded = math.max(math.min(0.45, most), initial);
               return DraggableScrollableSheet(
                 key: ValueKey(initial),
                 initialChildSize: initial,

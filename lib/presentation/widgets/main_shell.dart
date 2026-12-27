@@ -54,20 +54,24 @@ class MainShell extends StatelessWidget {
     final currentIndex = _currentIndex(context);
     const items = AppConstants.bottomNavTabs;
     final onMap = shownIndex == 0;
+    final covered = !(ModalRoute.of(context)?.isCurrent ?? true);
 
     return Scaffold(
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          Offstage(
-            offstage: !onMap,
-            child: ExcludeFocus(
-              excluding: !onMap,
-              child: TabVisibility(visible: onMap, child: tabs.first),
+      body: _ShellCover(
+        covered: covered,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Offstage(
+              offstage: !onMap,
+              child: ExcludeFocus(
+                excluding: !onMap,
+                child: TabVisibility(visible: onMap, child: tabs.first),
+              ),
             ),
-          ),
-          if (!onMap) tabs[shownIndex],
-        ],
+            if (!onMap) tabs[shownIndex],
+          ],
+        ),
       ),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: currentIndex,
@@ -107,6 +111,43 @@ class TabVisibility extends InheritedWidget {
   @override
   bool updateShouldNotify(TabVisibility oldWidget) =>
       visible != oldWidget.visible;
+}
+
+/// 상세 화면이나 창이 하단 탭까지 덮고 있는지
+class _ShellCover extends InheritedWidget {
+  const _ShellCover({required this.covered, required super.child});
+
+  final bool covered;
+
+  @override
+  bool updateShouldNotify(_ShellCover oldWidget) =>
+      covered != oldWidget.covered;
+}
+
+/// 탭 안에 쌓이는 화면(검색창으로 연 목록)이 덮여 있을 때 함께 닫히지 않게 한다.
+///
+/// Flutter는 뒤로 제스처를 닫을 수 있는 화면 모두에 보낸다. 상세와 그 밑의 목록은 서로
+/// 다른 Navigator의 맨 위라 둘 다 닫혀, 목록을 건너뛰고 지도로 간다. 덮여 있는 동안에는
+/// 닫히지 않게 하고, 그래도 뒤로 가기가 오면 덮고 있는 것을 닫는다.
+class CoveredBackScope extends StatelessWidget {
+  const CoveredBackScope({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final covered = context
+            .dependOnInheritedWidgetOfExactType<_ShellCover>()
+            ?.covered ??
+        false;
+    return PopScope(
+      canPop: !covered,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.of(context, rootNavigator: true).maybePop();
+      },
+      child: child,
+    );
+  }
 }
 
 // AppRoutes 참조용 (circular import 방지를 위해 여기서 재정의)

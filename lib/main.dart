@@ -9,6 +9,7 @@ import 'core/analytics/analytics.dart';
 import 'core/constants/app_constants.dart';
 import 'core/network/timeout_client.dart';
 import 'core/router/app_router.dart';
+import 'core/router/system_back_scope.dart';
 import 'core/theme/app_theme.dart';
 
 void main() async {
@@ -70,6 +71,8 @@ class InfoWashApp extends ConsumerWidget {
       title: AppConstants.appName,
       theme: AppTheme.lightTheme,
       routerConfig: router,
+      builder: (context, child) =>
+          SystemBackScope(router: router, child: child!),
       debugShowCheckedModeBanner: false,
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
