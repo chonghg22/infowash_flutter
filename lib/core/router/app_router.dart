@@ -114,7 +114,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const AccountDeleteScreen(),
       ),
 
-      // Report (full-screen, no bottom nav) — 비로그인 허용
+      // Report (full-screen, no bottom nav) — 로그인 필요
+      // 상세 화면이 로그인을 확인하고 연다. redirect로 막으면 작성 중에 로그인이 풀렸을 때
+      // 화면이 바뀌어 쓴 내용을 잃는다.
       GoRoute(
         path: AppRoutes.report,
         builder: (context, state) {

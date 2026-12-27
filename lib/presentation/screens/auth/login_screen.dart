@@ -9,9 +9,16 @@ import '../../../core/theme/app_theme.dart';
 import '../../../providers/auth_provider.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key, this.onLoginSuccess});
+  const LoginScreen({
+    super.key,
+    this.onLoginSuccess,
+    this.sheetMessage = '리뷰 작성은 로그인이 필요해요',
+  });
 
   final VoidCallback? onLoginSuccess;
+
+  /// 바텀시트로 띄웠을 때 앱 이름 아래에 보여 줄 안내
+  final String sheetMessage;
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -86,7 +93,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                _isBottomSheet ? '리뷰 작성은 로그인이 필요해요' : '내 주변 셀프세차장을 한눈에',
+                _isBottomSheet ? widget.sheetMessage : '내 주변 셀프세차장을 한눈에',
                 style: const TextStyle(color: AppTheme.textSecondary),
               ),
 
@@ -147,6 +154,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 Future<void> showLoginBottomSheet(
   BuildContext context, {
   VoidCallback? onLoginSuccess,
+  String? message,
 }) {
   return showModalBottomSheet(
     context: context,
@@ -155,7 +163,9 @@ Future<void> showLoginBottomSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (_) => LoginScreen(onLoginSuccess: onLoginSuccess),
+    builder: (_) => message == null
+        ? LoginScreen(onLoginSuccess: onLoginSuccess)
+        : LoginScreen(onLoginSuccess: onLoginSuccess, sheetMessage: message),
   );
 }
 

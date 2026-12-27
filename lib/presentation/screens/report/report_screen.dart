@@ -7,6 +7,9 @@ import '../../../core/utils/error_message.dart';
 import '../../../core/utils/submission_id.dart';
 import '../../../data/repositories/car_wash_repository.dart';
 import '../../../providers/auth_provider.dart';
+import '../auth/login_screen.dart';
+
+const reportLoginMessage = '정보 수정 제보는 로그인이 필요해요';
 
 enum ReportType {
   wrongAddress('주소 오류'),
@@ -40,6 +43,22 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
     super.dispose();
   }
 
+  /// 지금 로그인한 사용자 id. 로그인이 풀렸으면 null.
+  ///
+  /// 만료된 토큰은 여기서 먼저 갱신한다. 보내는 도중에 갱신이 거절되면 요청이
+  /// 로그인 없이 나갈 수 있다.
+  Future<String?> _signedInUserId() async {
+    final auth = ref.read(supabaseClientProvider).auth;
+    if (auth.currentSession?.isExpired ?? false) {
+      try {
+        await auth.refreshSession();
+      } catch (_) {
+        // 거절됐으면 세션이 지워진다. 네트워크 문제면 남아 있고 보낼 때 알린다.
+      }
+    }
+    return auth.currentUser?.id;
+  }
+
   Future<void> _submit() async {
     if (_isSubmitting) return;
     if (_selectedType == null) {
@@ -57,17 +76,22 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
 
     if (widget.carWashId == null) return;
 
-    final user = ref.read(currentUserProvider);
-
     setState(() => _isSubmitting = true);
     try {
+      final userId = await _signedInUserId();
+      if (!mounted) return;
+      if (userId == null) {
+        // 쓴 내용은 이 화면에 남는다. 로그인 창이 닫히면 이어서 보내면 된다.
+        showLoginBottomSheet(context, message: reportLoginMessage);
+        return;
+      }
       final repo = CarWashRepository(ref.read(supabaseClientProvider));
       final content =
           '[${_selectedType!.label}] ${_contentController.text.trim()}';
       await repo.reportCorrection(
         id: _submissionId.forContent(content),
         carWashId: widget.carWashId!,
-        userId: user?.id,
+        userId: userId,
         content: content,
       );
       if (mounted) {

@@ -15,6 +15,7 @@ import '../../../providers/car_wash_provider.dart';
 import '../../../providers/detail_provider.dart';
 import '../../../providers/favorite_provider.dart';
 import '../auth/login_screen.dart';
+import '../report/report_screen.dart';
 import '../../widgets/contact_actions.dart';
 import '../../widgets/data_release_badge.dart';
 
@@ -55,6 +56,23 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
       return;
     }
     context.push(AppRoutes.reviewPath(carWash.id));
+  }
+
+  /// 로그인하지 않으면 제보가 저장되지 않으므로, 쓰기 전에 로그인부터 안내한다.
+  Future<void> _openReport(CarWash carWash) async {
+    void open() => context.push(
+          AppRoutes.report,
+          extra: {'carWashId': carWash.id},
+        );
+    if (!ref.read(isSignedInProvider)) {
+      await showLoginBottomSheet(
+        context,
+        message: reportLoginMessage,
+        onLoginSuccess: open,
+      );
+      return;
+    }
+    open();
   }
 
   @override
@@ -362,10 +380,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                           // ── 정보 수정 제보 ─────────────────────────
                           Center(
                             child: TextButton(
-                              onPressed: () => context.push(
-                                AppRoutes.report,
-                                extra: {'carWashId': carWash.id},
-                              ),
+                              onPressed: () => _openReport(carWash),
                               child: const Text(
                                 '정보 수정 제보',
                                 style: TextStyle(

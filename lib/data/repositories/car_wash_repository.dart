@@ -209,7 +209,7 @@ class CarWashRepository {
   Future<void> reportCorrection({
     required String id,
     required String carWashId,
-    String? userId, // 비로그인 시 null
+    required String userId, // 로그인하지 않으면 제보가 저장되지 않는다
     required String content,
   }) async {
     try {

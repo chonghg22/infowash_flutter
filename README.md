@@ -119,7 +119,7 @@ dart run build_runner build --delete-conflicting-outputs
 | `/favorite` | 즐겨찾기 | 하단 탭 |
 | `/detail/:id` | 세차장 상세 | |
 | `/review/:id` | 리뷰 작성 | 로그인 필수 |
-| `/report` | 정보 수정 제안 | |
+| `/report` | 정보 수정 제안 | 로그인 필수 |
 | `/login` | 로그인 | |
 
 ## 라이선스
