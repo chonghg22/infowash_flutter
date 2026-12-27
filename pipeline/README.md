@@ -68,6 +68,41 @@ python -m unittest discover -s pipeline/tests -t .    # PG_DSN 이 있으면 SQL
 4. ② `prep-dedupe` 의 `dedupe.sql` (high 만 실행문, review 는 주석 — 검토 후)
 5. diff PR 승인(머지) → apply
 
+## 중복 병합 되돌리기
+`prep-dedupe --tier1` 의 `apply.sql` 은 병합 직전 상태를 `infowash_backup` 에 복사한다. `car_wash` 는 행 전체, `review`·`favorite`·`report` 는 `id` 와 `car_wash_id` 만이다. 이용자의 글과 계정 식별값은 복사하지 않는다. 계정을 삭제해도 복사본에 남기 때문이다.
+
+- 보통: 같이 만들어진 `rollback.sql`.
+- 최후 수단(병합 기록이 꼬였을 때): 아래 SQL. `:suffix` 는 복사본 이름의 끝부분, `:batch` 는 병합 이름으로 바꾼다. 병합이 지운 즐겨찾기는 병합 기록(`deleted_favorites`)에서 되살리고, 그 사이 계정을 삭제한 사람의 것은 되살리지 않는다.
+  ```sql
+  begin;
+  -- 병합 뒤 생긴 리뷰·즐겨찾기·제보는 남기고, 병합이 옮긴 것만 원래 car_wash_id 로
+  update infowash.review r set car_wash_id = b.car_wash_id from infowash_backup.review_:suffix b
+   where r.id = b.id and r.car_wash_id is distinct from b.car_wash_id;
+  update infowash.favorite f set car_wash_id = b.car_wash_id from infowash_backup.favorite_:suffix b
+   where f.id = b.id and f.car_wash_id is distinct from b.car_wash_id;
+  insert into infowash.favorite
+  select f.* from infowash.car_wash_merge_log l,
+         jsonb_populate_recordset(null::infowash.favorite, l.deleted_favorites) f
+   where l.batch = ':batch' and l.unmerged_at is null
+     and exists (select 1 from auth.users u where u.id = f.user_id)
+  on conflict do nothing;
+  update infowash.report p set car_wash_id = b.car_wash_id from infowash_backup.report_:suffix b
+   where p.id = b.id and p.car_wash_id is distinct from b.car_wash_id;
+  -- keep 쪽 kakao_id 를 먼저 원래대로(유니크), 그다음 drop 행 전체 칸을 원래대로
+  update infowash.car_wash c set kakao_id = b.kakao_id, place_url = b.place_url, phone = b.phone,
+         open_hours = b.open_hours, road_address = b.road_address, price_info = b.price_info, bay_count = b.bay_count,
+         has_vacuum = b.has_vacuum, has_air_gun = b.has_air_gun, has_mat_wash = b.has_mat_wash,
+         has_toilet = b.has_toilet, has_waiting = b.has_waiting, images = b.images
+    from infowash_backup.car_wash_:suffix b, infowash.car_wash_merge_log l
+   where l.batch = ':batch' and l.unmerged_at is null and c.id = l.keep_id and b.id = l.keep_id;
+  update infowash.car_wash c set status = b.status, merged_into = b.merged_into, closed_at = b.closed_at,
+         kakao_id = b.kakao_id
+    from infowash_backup.car_wash_:suffix b, infowash.car_wash_merge_log l
+   where l.batch = ':batch' and l.unmerged_at is null and c.id = l.drop_id and b.id = l.drop_id;
+  update infowash.car_wash_merge_log set unmerged_at = now() where batch = ':batch' and unmerged_at is null;
+  commit;
+  ```
+
 ## GitHub 설정(값은 저장소에 넣지 않음)
 | 이름 | 종류 | 쓰는 곳 |
 |---|---|---|

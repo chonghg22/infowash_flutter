@@ -169,16 +169,27 @@ def classify_tier1(pairs: list[dict], existing: list[dict]) -> list[dict]:
     return out
 
 
+# 병합 직전에 복사해 두는 열. 이용자가 쓴 글과 계정 식별값은 복사하지 않는다. 계정을 삭제해도 복사본에 남기 때문이다.
+# 되돌릴 때는 어느 행이 어느 세차장에 있었는지만 있으면 된다(되돌리는 SQL: pipeline/README.md).
+# 병합이 지운 즐겨찾기 행은 car_wash_merge_log.deleted_favorites 에 남으므로 여기에 또 복사하지 않는다.
+BACKUP_COLUMNS = {
+    "car_wash": "*",
+    "review": "id, car_wash_id",
+    "favorite": "id, car_wash_id",
+    "report": "id, car_wash_id",
+}
+
+
 def dedupe_apply_sql(pairs: list[dict], *, batch: str, backup_suffix: str) -> str:
-    """1차 쌍을 한 트랜잭션으로 병합. 직전 car_wash·review·favorite·report 를 infowash_backup 에 복사하고,
-    대상이 모두 ACTIVE 가 아니거나 병합이 하나라도 건너뛰어지면 전체를 취소한다."""
+    """1차 쌍을 한 트랜잭션으로 병합. 직전 car_wash 와, review·favorite·report 의 id·car_wash_id 를
+    infowash_backup 에 복사하고, 대상이 모두 ACTIVE 가 아니거나 병합이 하나라도 건너뛰어지면 전체를 취소한다."""
     if not pairs:
         raise ValueError("병합할 쌍이 없음")
     n = len(pairs)
     values = ",\n".join(f"  ({_sql_str(p['keep_id'])}::uuid, {_sql_str(p['drop_id'])}::uuid, {i})"
                          for i, p in enumerate(pairs, 1))
-    tables = ("car_wash", "review", "favorite", "report")
-    backup = "\n".join(f"create table infowash_backup.{t}_{backup_suffix} as select * from infowash.{t};" for t in tables)
+    backup = "\n".join(f"create table infowash_backup.{t}_{backup_suffix} as select {cols} from infowash.{t};"
+                       for t, cols in BACKUP_COLUMNS.items())
     return f"""-- 중복 정리 {batch}: {n}쌍 병합 (pipeline.carwash prep-dedupe --tier1 생성). 운영 적용은 오너 승인 후.
 -- 선행: supabase/migrations/20261202000000_carwash_merge_fix.sql. 되돌리기: 같은 폴더 rollback.sql
 begin;
@@ -237,7 +248,7 @@ commit;
 def dedupe_rollback_sql(*, batch: str) -> str:
     return f"""-- 중복 정리 {batch} 되돌리기: 이 batch 의 병합을 나중 것부터 unmerge_car_wash 로 하나씩 되돌린다.
 -- 리뷰·즐겨찾기·제보는 원래 세차장으로, drop 은 ACTIVE·kakao_id 복원, keep 은 병합이 채운 칸만 원래 값으로.
--- 병합 뒤 그 행들이 다시 병합·삭제됐으면 실패하고 아무것도 바뀌지 않는다 → README 의 '백업 테이블로 복원' 참고.
+-- 병합 뒤 그 행들이 다시 병합·삭제됐으면 실패하고 아무것도 바뀌지 않는다 → pipeline/README.md 의 '중복 병합 되돌리기' 참고.
 begin;
 do $$
 declare r record; n int := 0;
