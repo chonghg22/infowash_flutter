@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:infowash/core/router/app_router.dart';
+import 'package:infowash/presentation/screens/auth/login_screen.dart';
 import 'package:infowash/presentation/screens/home/home_screen.dart';
 import 'package:infowash/presentation/screens/list/list_screen.dart';
 import 'package:infowash/providers/car_wash_provider.dart';
@@ -1131,6 +1132,91 @@ void main() {
       expect(find.byType(ListScreen), findsNothing);
       expect(tester.state(find.byType(HomeScreen)), same(state));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('검색창으로 연 목록에서는 목록 탭이 켜지고, 지도 탭을 누르면 돌아온다', (tester) async {
+      await open(tester);
+      final state = tester.state(find.byType(HomeScreen));
+      int lit() => tester
+          .widget<BottomNavigationBar>(find.byType(BottomNavigationBar))
+          .currentIndex;
+      expect(lit(), 0);
+      await tester.tap(find.text('세차장 검색'));
+      await settle(tester);
+      expect(lit(), 1);
+      await tester.tap(find.text('지도'));
+      await settle(tester);
+      expect(lit(), 0);
+      expect(find.byType(ListScreen), findsNothing);
+      expect(tester.state(find.byType(HomeScreen)), same(state));
+
+      // 이미 목록이므로 목록 탭은 아무 일도 하지 않고, 뒤로 가면 지도다.
+      await tester.tap(find.text('세차장 검색'));
+      await settle(tester);
+      await tester.tap(find.text('목록'));
+      await settle(tester);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      expect(lit(), 0);
+      expect(find.byType(ListScreen), findsNothing);
+      expect(tester.state(find.byType(HomeScreen)), same(state));
+    });
+
+    for (final (name, opener, type) in [
+      ('검색창으로 연 목록', find.text('세차장 검색'), ListScreen),
+      ('로그인 창', find.byTooltip('로그인'), LoginScreen),
+    ]) {
+      testWidgets('$name을 둔 채 탭을 옮겼다 돌아오면 처음부터 지도만 보인다', (tester) async {
+        await open(tester);
+        await tester.tap(opener);
+        await settle(tester);
+        expect(find.byType(type), findsOneWidget);
+        await tester.tap(find.text('즐겨찾기'));
+        await settle(tester);
+        await tester.tap(find.text('지도'));
+        await tester.pump();
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(find.byType(type), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('숨은 지도에는 키보드 포커스가 가지 않고, 돌아오면 다시 간다', (tester) async {
+      final (_, _, _, go) = await open(tester);
+      Future<int> visits() async {
+        var n = 0;
+        for (var i = 0; i < 30; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          final at = FocusManager.instance.primaryFocus?.context;
+          if (at?.findAncestorWidgetOfExactType<HomeScreen>() != null) n++;
+        }
+        return n;
+      }
+
+      await go('/list');
+      expect(await visits(), 0);
+      await go(home);
+      expect(await visits(), greaterThan(0));
+    });
+
+    testWidgets('숨은 동안 검색이 실패하면 띠 없이 다시 시도 표시만 남긴다', (tester) async {
+      final (backend, _, map, go) = await open(tester);
+      final answer = Completer<http.Response>();
+      backend.on('/rpc/get_nearby_car_washes', (_) => answer.future);
+      map.drag(35.1, 129.0);
+      await settle(tester);
+      await go('/list');
+      backend.offline('/rpc/get_nearby_car_washes');
+      answer.completeError(http.ClientException('offline'));
+      await settle(tester);
+      expect(find.byType(SnackBar, skipOffstage: false), findsNothing);
+      await go(home);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(
+        find.textContaining('다시 시도', findRichText: true),
+        findsOneWidget,
+      );
     });
   });
 }

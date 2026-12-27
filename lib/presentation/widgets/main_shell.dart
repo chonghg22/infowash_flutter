@@ -10,9 +10,11 @@ import '../../core/constants/app_constants.dart';
 ///
 /// 탭 추가 시 AppConstants.bottomNavTabs 배열만 수정하면 됩니다.
 class MainShell extends StatelessWidget {
-  const MainShell({super.key, required this.currentIndex, required this.tabs});
+  const MainShell({super.key, required this.shownIndex, required this.tabs});
 
-  final int currentIndex;
+  /// 지금 화면이 들어 있는 탭. 지도 검색창으로 연 목록은 지도 탭 위에 쌓이므로
+  /// 켜 보이는 탭과 다를 수 있다.
+  final int shownIndex;
 
   /// 탭 순서대로의 화면
   final List<Widget> tabs;
@@ -38,10 +40,20 @@ class MainShell extends StatelessWidget {
     // TODO v2.0: Icons.store,
   ];
 
+  /// 켜 보이는 탭. 주소로 정한다.
+  int _currentIndex(BuildContext context) {
+    final location = GoRouterState.of(context).uri.toString();
+    for (int i = 0; i < _tabRoutes.length; i++) {
+      if (location.startsWith(_tabRoutes[i])) return i;
+    }
+    return 0;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final currentIndex = _currentIndex(context);
     const items = AppConstants.bottomNavTabs;
-    final onMap = currentIndex == 0;
+    final onMap = shownIndex == 0;
 
     return Scaffold(
       body: Stack(
@@ -49,12 +61,12 @@ class MainShell extends StatelessWidget {
         children: [
           Offstage(
             offstage: !onMap,
-            child: TickerMode(
-              enabled: onMap,
+            child: ExcludeFocus(
+              excluding: !onMap,
               child: TabVisibility(visible: onMap, child: tabs.first),
             ),
           ),
-          if (!onMap) tabs[currentIndex],
+          if (!onMap) tabs[shownIndex],
         ],
       ),
       bottomNavigationBar: BottomNavigationBar(

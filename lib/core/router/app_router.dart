@@ -128,7 +128,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       StatefulShellRoute(
         builder: (context, state, shell) => shell,
         navigatorContainerBuilder: (context, shell, tabs) =>
-            MainShell(currentIndex: shell.currentIndex, tabs: tabs),
+            MainShell(shownIndex: shell.currentIndex, tabs: tabs),
         branches: [
           StatefulShellBranch(routes: [
             GoRoute(

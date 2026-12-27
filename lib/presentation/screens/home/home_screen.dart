@@ -115,8 +115,10 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     });
   }
 
-  /// 다른 탭으로 갔다. 이미 본 실패 안내는 돌아왔을 때 되풀이하지 않는다.
+  /// 다른 탭으로 갔다. 지도 위에 열어 둔 것(검색창으로 연 목록, 로그인 창)과 이미 본
+  /// 실패 안내는 돌아왔을 때 남아 있지 않게 한다.
   void _onHidden() {
+    Navigator.of(context).popUntil((route) => route.isFirst);
     _messenger.currentState?.removeCurrentSnackBar();
     if (_showGpsCard) setState(() => _showGpsCard = false);
   }
