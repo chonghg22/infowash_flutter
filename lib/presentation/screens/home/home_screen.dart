@@ -112,6 +112,17 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: _onReturnFromSettings);
     _uncoverMapAfter(const Duration(seconds: 5));
+    // 위치는 이 화면이 뜨기 전부터 찾는다. 그사이 난 오류도 알린다.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_visible) return;
+      final location = ref.read(locationNotifierProvider);
+      if (location.isLoading ||
+          !location.hasError ||
+          !_isNewLocationError(location.error)) {
+        return;
+      }
+      _showLocationProblem(LocationFailure.of(location.error));
+    });
   }
 
   @override
@@ -541,6 +552,9 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
       if (next.hasError) {
         _isNewLocationError(next.error);
         _showLocationProblem(LocationFailure.of(next.error));
+      } else if (_showGpsCard) {
+        // 카드를 띄운 뒤 늦게 위치를 찾았다.
+        setState(() => _showGpsCard = false);
       }
       _followLocation(next);
     });

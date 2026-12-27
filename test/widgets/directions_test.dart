@@ -121,6 +121,8 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       await settle(tester);
       expect(launcher.launched.single, startsWith('kakaomap://look?p='));
+      // 저장된 위치가 있어 뒤에서 하던 갱신도 시간 제한으로 끝난다.
+      await tester.pump(const Duration(minutes: 2));
     });
 
     testWidgets('앱이 방금 받은 위치가 더 최근이면 그것을 보낸다', (tester) async {

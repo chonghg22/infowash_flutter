@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:infowash/core/router/app_router.dart';
 import 'package:infowash/presentation/screens/auth/login_screen.dart';
+import 'package:infowash/presentation/screens/home/home_map.dart';
 import 'package:infowash/presentation/screens/home/home_screen.dart';
 import 'package:infowash/presentation/screens/list/list_screen.dart';
 import 'package:infowash/providers/car_wash_provider.dart';
@@ -257,6 +258,58 @@ void main() {
     await tester.tap(find.text('다시 찾기'));
     await settle(tester);
     expect(find.text('현재 위치를 찾지 못했어요'), findsNothing);
+  });
+
+  testWidgets('카드를 띄운 뒤 늦게라도 위치를 받으면 카드를 닫고 그곳으로 간다', (tester) async {
+    await tester.runAsync(FakeBackend.start);
+    final late = Completer<Object?>();
+    _Gps().current = () => late.future;
+    final map = FakeMap();
+    await pumpApp(tester, location: home, base: home, map: map);
+    map.ready();
+    await tester.pump(const Duration(seconds: 16));
+    expect(find.text('현재 위치를 찾지 못했어요'), findsOneWidget);
+    late.complete(_pos(37.5, 127.0));
+    await settle(tester);
+    expect(find.text('현재 위치를 찾지 못했어요'), findsNothing);
+    expect(map.controller.cameraUpdates, 1);
+  });
+
+  testWidgets('눌러서 위치를 찾은 뒤 먼저 시작한 자동 요청이 실패해도 카드를 띄우지 않는다', (tester) async {
+    await tester.runAsync(FakeBackend.start);
+    final gps = _Gps()..current = () => Completer<Object?>().future;
+    final map = FakeMap();
+    await pumpApp(tester, location: home, base: home, map: map);
+    map.ready();
+    await tester.pump(const Duration(seconds: 4));
+    gps.current = () async => _pos(37.5, 127.0);
+    await tester.tap(find.byTooltip('현재 위치로 이동'));
+    await settle(tester);
+    expect(map.controller.cameraUpdates, 1);
+    await tester.pump(const Duration(seconds: 20));
+    await settle(tester);
+    expect(find.text('현재 위치를 찾지 못했어요'), findsNothing);
+    expect(map.controller.cameraUpdates, 1);
+    await tester.pump(const Duration(minutes: 2));
+  });
+
+  testWidgets('지도 화면이 뜨기 전에 난 위치 오류도 알린다', (tester) async {
+    await tester.runAsync(FakeBackend.start);
+    _Gps().current = () => throw TimeoutException('slow gps');
+    final container = ProviderContainer(overrides: [
+      homeMapBuilderProvider.overrideWithValue(FakeMap().build),
+    ]);
+    addTearDown(container.dispose);
+    container.read(locationNotifierProvider);
+    await settle(tester);
+    expect(container.read(locationNotifierProvider).hasError, isTrue);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child:
+          MaterialApp.router(routerConfig: container.read(appRouterProvider)),
+    ));
+    await settle(tester);
+    expect(find.text('현재 위치를 찾지 못했어요'), findsOneWidget);
   });
 
   group('첫 실행', () {
