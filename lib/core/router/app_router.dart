@@ -125,21 +125,29 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
 
       // Shell: screens with bottom navigation
-      ShellRoute(
-        builder: (context, state, child) => MainShell(child: child),
-        routes: [
-          GoRoute(
-            path: AppRoutes.home,
-            builder: (context, state) => const HomeScreen(),
-          ),
-          GoRoute(
-            path: AppRoutes.list,
-            builder: (context, state) => const ListScreen(),
-          ),
-          GoRoute(
-            path: AppRoutes.favorite,
-            builder: (context, state) => const FavoriteScreen(),
-          ),
+      StatefulShellRoute(
+        builder: (context, state, shell) => shell,
+        navigatorContainerBuilder: (context, shell, tabs) =>
+            MainShell(currentIndex: shell.currentIndex, tabs: tabs),
+        branches: [
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: AppRoutes.home,
+              builder: (context, state) => const HomeScreen(),
+            ),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: AppRoutes.list,
+              builder: (context, state) => const ListScreen(),
+            ),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: AppRoutes.favorite,
+              builder: (context, state) => const FavoriteScreen(),
+            ),
+          ]),
         ],
       ),
     ],

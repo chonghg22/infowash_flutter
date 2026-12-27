@@ -22,6 +22,7 @@ import '../../../core/router/app_router.dart';
 import '../auth/login_screen.dart';
 import '../../widgets/data_release_badge.dart';
 import '../../widgets/guide_card.dart';
+import '../../widgets/main_shell.dart' show TabVisibility;
 import '../../widgets/region_sheet.dart';
 import 'home_map.dart';
 
@@ -59,10 +60,14 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
   bool _retrying = false;
 
   /// '넓히기'로 줄여 놓은 지도. 뒤늦게 온 정확한 위치가 다시 확대하지 않게 한다.
-  /// 탭을 옮기면 화면이 새로 만들어지므로 provider에 둔다.
-  bool get _widened => ref.read(mapWidenedProvider);
-  set _widened(bool value) =>
-      ref.read(mapWidenedProvider.notifier).state = value;
+  bool _widened = false;
+
+  /// 지도 탭이 보이는지. 다른 탭에 있는 동안에도 이 화면은 살아 있으므로, 숨어 있을
+  /// 때 온 위치와 오류는 [_onShown]에서 처리한다.
+  bool _visible = true;
+
+  /// 이미 알린 위치 오류
+  Object? _shownLocationError;
 
   /// GPS가 늦어 위치를 찾지 못했다는 카드
   bool _showGpsCard = false;
@@ -95,13 +100,42 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: _onReturnFromSettings);
     _uncoverMapAfter(const Duration(seconds: 5));
-    // 다른 탭에 있는 동안 위치 찾기가 실패했으면 돌아와서 알린다.
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TabVisibility.of(context);
+    if (visible == _visible) return;
+    _visible = visible;
+    // 띠를 닫거나 검색을 고치는 일은 화면을 그리는 중에 할 수 없다.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || visible != _visible) return;
+      visible ? _onShown() : _onHidden();
+    });
+  }
+
+  /// 다른 탭으로 갔다. 이미 본 실패 안내는 돌아왔을 때 되풀이하지 않는다.
+  void _onHidden() {
+    _messenger.currentState?.removeCurrentSnackBar();
+    if (_showGpsCard) setState(() => _showGpsCard = false);
+  }
+
+  /// 지도 탭으로 돌아왔다. 숨어 있는 동안 미룬 일을 한다.
+  void _onShown() {
+    if (_mapCovered) _uncoverMapAfter(const Duration(seconds: 2));
     final location = ref.read(locationNotifierProvider);
-    if (!location.isLoading &&
-        location.hasError &&
-        LocationFailure.of(location.error) == LocationProblem.unavailable &&
-        _isNewLocationError(location.error)) {
-      _showGpsCard = true;
+    if (!location.isLoading) {
+      if (location.hasError &&
+          LocationFailure.of(location.error) == LocationProblem.unavailable &&
+          _isNewLocationError(location.error)) {
+        setState(() => _showGpsCard = true);
+      }
+      _followLocation(location);
+    }
+    final nearby = ref.read(mapNearbyCarWashesProvider);
+    if (nearby.hasError && !nearby.isLoading) {
+      ref.invalidate(mapNearbyCarWashesProvider);
     }
   }
 
@@ -114,22 +148,20 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     super.dispose();
   }
 
-  void _uncoverMapAfter(Duration delay) {
+  /// [drawn]이 아니면 그림을 기다리는 한도다. 숨어 있는 동안에는 걷지 않고
+  /// 돌아왔을 때 다시 잰다.
+  void _uncoverMapAfter(Duration delay, {bool drawn = false}) {
     if (!_mapCovered) return;
     _coverTimer?.cancel();
-    _coverTimer = Timer(delay, _uncoverMap);
-  }
-
-  void _uncoverMap() {
-    _coverTimer?.cancel();
-    if (mounted && _mapCovered) setState(() => _mapCovered = false);
+    _coverTimer = Timer(delay, () {
+      if (mounted && (drawn || _visible)) setState(() => _mapCovered = false);
+    });
   }
 
   /// 아직 알리지 않은 위치 오류인지. 확인한 오류는 알린 것으로 적어 둔다.
   bool _isNewLocationError(Object? error) {
-    final notifier = ref.read(locationNotifierProvider.notifier);
-    if (identical(notifier.shownError, error)) return false;
-    notifier.shownError = error;
+    if (identical(_shownLocationError, error)) return false;
+    _shownLocationError = error;
     return true;
   }
 
@@ -178,6 +210,7 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
 
   // ── 현재 위치로 카메라 이동 ────────────────────────────────────────────────
   void _moveToCurrentPosition() {
+    if (!_visible) return;
     final position = ref.read(locationNotifierProvider).valueOrNull;
     final controller = _mapController;
     if (position == null || controller == null) return;
@@ -277,6 +310,17 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  /// 위치를 알면 그곳으로 가고, 모르면 지금 보이는 곳을 찾는다.
+  void _followLocation(AsyncValue<Position?> location) {
+    final position = location.hasError ? null : location.valueOrNull;
+    if (position == null) {
+      _searchHereIfIdle();
+      return;
+    }
+    _moveToCurrentPosition();
+    _initSearchParams(position);
+  }
+
   /// 위치를 얻지 못했고 아직 검색한 적이 없으면 지금 보이는 곳을 검색한다.
   void _searchHereIfIdle() {
     if (ref.read(mapSearchParamsProvider) == null) _onCameraIdle();
@@ -369,22 +413,6 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     if (!mounted) return;
     await controller.updateCamera(
       NCameraUpdate.scrollAndZoomTo(target: camera.target, zoom: _wideZoom),
-    );
-  }
-
-  /// 다른 탭에 다녀와 지도가 새로 만들어졌으면 넓혀서 보던 자리로 되돌린다.
-  void _restoreWidened() {
-    if (!_widened) return;
-    final searched = ref.read(mapSearchParamsProvider);
-    if (searched == null || searched.radiusKm * 1000 < _wideRadiusM) {
-      _widened = false; // 넓힌 뒤 손으로 다시 확대했다
-      return;
-    }
-    _mapController?.updateCamera(
-      NCameraUpdate.scrollAndZoomTo(
-        target: NLatLng(searched.lat, searched.lng),
-        zoom: _wideZoom,
-      ),
     );
   }
 
@@ -495,17 +523,12 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
 
     // 위치 상태 감지
     ref.listen(locationNotifierProvider, (prev, next) {
-      if (next.isLoading) return;
+      if (next.isLoading || !_visible) return;
       if (next.hasError) {
         _isNewLocationError(next.error);
         _showLocationProblem(LocationFailure.of(next.error));
-        _searchHereIfIdle();
-      } else if (next.value != null) {
-        _moveToCurrentPosition();
-        _initSearchParams(next.value!);
-      } else {
-        _searchHereIfIdle();
       }
+      _followLocation(next);
     });
 
     // 검색 결과로 마커 갱신 + 에러 스낵바
@@ -515,7 +538,9 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
       if (_zeroCardClosed && (next.valueOrNull?.isNotEmpty ?? false)) {
         setState(() => _zeroCardClosed = false);
       }
-      final notify = next.hasError && (_retrying || !(prev?.hasError ?? false));
+      final notify = _visible &&
+          next.hasError &&
+          (_retrying || !(prev?.hasError ?? false));
       _retrying = false;
       if (!next.hasError) _messenger.currentState?.clearSnackBars();
       if (notify) {
@@ -591,14 +616,13 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             // 지도 그림이 다 나온 뒤다. 그 그림이 화면에 올라올 틈만 더 준다.
             onMapLoaded: () =>
-                _uncoverMapAfter(const Duration(milliseconds: 100)),
+                _uncoverMapAfter(const Duration(milliseconds: 100), drawn: true),
             onMapReady: (controller) {
               // onMapReady는 지도 객체가 생겼다는 뜻일 뿐 아직 그리기 전이라 검다.
               // 걷는 것은 onMapLoaded가 하고, 이것은 그림이 오지 않을 때의 한도다.
               _uncoverMapAfter(const Duration(seconds: 2));
               _mapController = controller;
               _drawn = const {};
-              _restoreWidened();
               _moveToCurrentPosition();
               // 이미 위치가 있으면 즉시 초기 검색 파라미터 설정
               final location = ref.read(locationNotifierProvider);
