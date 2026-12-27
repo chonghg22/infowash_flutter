@@ -13,10 +13,13 @@ export function check(url, key) {
   }
   if (/^sb_publishable_[\w-]+$/.test(key ?? '')) return;
   let role;
-  try {
-    role = JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role;
-  } catch {
-    // 아래에서 막는다.
+  // 화면에 그대로 들어가므로 역할뿐 아니라 모든 글자를 본다.
+  if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(key ?? '')) {
+    try {
+      role = JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role;
+    } catch {
+      // 아래에서 막는다.
+    }
   }
   if (role !== 'anon') throw new Error('SUPABASE_PUBLIC_KEY가 공개 키(anon 또는 sb_publishable_)가 아니다');
 }

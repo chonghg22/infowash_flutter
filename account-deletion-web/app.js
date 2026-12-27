@@ -29,7 +29,11 @@
   // 사진이 많으면 삭제가 오래 걸린다.
   const DELETE_TIMEOUT_MS = 150000;
 
-  /** 로그인한 동안의 { token, userId, expiresAt }. */
+  const MAYBE_DELETED =
+    '로그인이 만료됐거나 계정이 이미 삭제됐을 수 있습니다. ' +
+    '이미 삭제됐다면 다시 로그인할 때 빈 로그인 계정이 새로 만들어집니다.';
+
+  /** 로그인한 동안의 { token, userId, expiresAt, tried }. tried는 삭제를 보낸 적이 있는지. */
   let session = null;
   let deleting = false;
 
@@ -99,6 +103,9 @@
         provider: 'kakao',
         redirect_to: PAGE,
         scope: '', // 앱과 같다. 기본 동의 항목을 요청하지 않는다.
+        // 브라우저에 남은 카카오 로그인을 쓰지 않고 다시 로그인하게 한다. 함께 쓰는 컴퓨터에서
+        // 남의 계정을 지우는 일을 막고, 다른 카카오 계정으로 바꿀 수도 있다. Supabase가 카카오에 그대로 넘긴다.
+        prompt: 'login',
         code_challenge: base64Url(new Uint8Array(hash)),
         code_challenge_method: 's256',
       });
@@ -176,8 +183,9 @@
     } else {
       $('who').textContent = '인포워시 프로필이 없는 카카오 계정입니다';
       $('who-sub').textContent =
-        '인포워시에서 쓰던 카카오 계정이 맞는지 확인해 주세요. 인포워시를 쓴 적이 없는 계정이면 ' +
-        '방금 로그인하면서 만들어진 빈 로그인 계정만 있습니다. 아래에서 삭제하면 그 계정도 지워집니다.';
+        '인포워시에서 쓰던 카카오 계정이 맞는지 확인해 주세요. 다른 계정이면 나가기를 누르고 다시 로그인해 주세요. ' +
+        '처음 로그인한 계정이면 방금 빈 로그인 계정이 만들어졌고, 아래에서 삭제할 수 있습니다. ' +
+        '운영팀의 다른 앱에서 쓰는 로그인 계정이면 삭제를 눌러도 남습니다.';
     }
     show('confirm');
   }
@@ -186,11 +194,13 @@
   async function deleteAccount() {
     if (deleting || !session || !$('agree').checked) return;
     if (Date.now() > session.expiresAt) {
+      const { tried } = session;
       signOut();
-      restart('로그인이 만료됐습니다. 다시 로그인해 주세요.');
+      restart(tried ? MAYBE_DELETED : '로그인이 만료됐습니다. 다시 로그인해 주세요.');
       return;
     }
     deleting = true;
+    session.tried = true;
     busy('계정을 삭제하고 있어요');
     let res;
     let body;
@@ -204,7 +214,10 @@
     } catch {
       // 서버가 처리했는데 응답만 못 받았을 수 있다.
       show('confirm');
-      showError('삭제 결과를 받지 못했습니다. 네트워크 연결을 확인하고 계정 삭제를 다시 눌러 주세요.');
+      showError(
+        '삭제 결과를 받지 못했습니다. 이미 삭제됐을 수 있습니다. ' +
+          '네트워크 연결을 확인하고 이 화면에서 계정 삭제를 다시 눌러 주세요.',
+      );
       return;
     } finally {
       deleting = false;
@@ -222,7 +235,7 @@
     if (res.status === 401) {
       // 앞선 시도가 끝났는데 응답만 못 받은 경우에도 이렇게 온다.
       signOut();
-      restart('로그인이 만료됐거나 계정이 이미 삭제됐습니다. 다시 로그인하면 확인할 수 있습니다.');
+      restart(MAYBE_DELETED);
       return;
     }
     show('confirm');
@@ -252,6 +265,8 @@
   const params = new URLSearchParams(location.search);
   if (location.search || location.hash) history.replaceState(null, '', PAGE);
   $('app').hidden = false;
+  // 카카오톡 안의 브라우저에서는 다시 로그인하기(prompt=login)가 되지 않는다.
+  $('kakaotalk').hidden = !/KAKAOTALK/i.test(navigator.userAgent);
   if (params.has('code') || params.has('error')) {
     finishLogin(params);
   } else {

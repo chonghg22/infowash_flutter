@@ -21,6 +21,7 @@ header { background: var(--primary); color: #fff; padding: 1rem; text-align: cen
 h1 { margin: 0; font-size: 1.125rem; font-weight: 600; }
 main { max-width: 30rem; margin: 0 auto; padding: 1.5rem 1.25rem 2.5rem; }
 h2 { margin: 0 0 .5rem; font-size: 1.125rem; line-height: 1.4; outline: none; }
+h3 { margin: 1.5rem 0 .25rem; font-size: .9375rem; }
 .sub { margin: 0 0 1.25rem; color: var(--sub); font-size: .875rem; }
 .notice { margin: 3rem 1.25rem; text-align: center; }
 .error {

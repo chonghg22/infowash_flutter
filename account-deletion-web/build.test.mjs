@@ -13,7 +13,8 @@ const jwt = (role) => `e30.${Buffer.from(JSON.stringify({ role })).toString('bas
 test('공개 키만 받는다', () => {
   check(URL_, jwt('anon'));
   check(URL_, 'sb_publishable_abc-123');
-  for (const key of [jwt('service_role'), 'sb_secret_abc', '', undefined, 'abc', 'a"><script>.b.c']) {
+  for (const key of [jwt('service_role'), 'sb_secret_abc', '', undefined, 'abc', 'a"><script>.b.c',
+    `"><script>${jwt('anon')}`, `${jwt('anon')}"><b>`, `${jwt('anon')}\n`, `${jwt('anon')}.x`]) {
     assert.throws(() => check(URL_, key), /공개 키/);
   }
 });
