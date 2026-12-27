@@ -93,8 +93,10 @@ class LocationNotifier extends AsyncNotifier<Position?> {
         // Google 위치 정확도가 꺼져 있으면 이 요청이 켤지 묻는 창을 띄운다.
         return await _whileInForeground(
           Geolocator.getCurrentPosition(
-            desiredAccuracy: LocationAccuracy.high,
-            timeLimit: _dialogLimit,
+            locationSettings: AndroidSettings(
+              accuracy: LocationAccuracy.high,
+              timeLimit: _dialogLimit,
+            ),
           ),
           _waitLimit,
         );
@@ -112,9 +114,11 @@ class LocationNotifier extends AsyncNotifier<Position?> {
   /// Google 위치 서비스를 거치지 않아 정확도 창이 뜨지 않는다.
   static Future<Position> _withoutDialog(Duration timeLimit) =>
       Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-        forceAndroidLocationManager: true,
-        timeLimit: timeLimit,
+        locationSettings: AndroidSettings(
+          accuracy: LocationAccuracy.high,
+          forceLocationManager: true,
+          timeLimit: timeLimit,
+        ),
       );
 
   /// [budget]은 앱이 앞에 있는 동안에만 흐른다. 정확도 창은 앱 위에 뜨는 다른

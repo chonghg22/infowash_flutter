@@ -26,7 +26,10 @@ dependencies:
   flutter_naver_map: ^1.3.0
 
   # Location
-  geolocator: ^11.1.0
+  # 14.0.2부터는 리눅스용 패키지(dbus, package_info_plus 등)가 함께 들어와 14.0.1로 고정한다.
+  geolocator: 14.0.1
+  # 5.2.1 미만은 위치를 요청할 때마다 메인 스레드가 멈출 수 있다(ANR).
+  geolocator_android: ^5.2.1
   permission_handler: ^11.3.1
 
   # Image
