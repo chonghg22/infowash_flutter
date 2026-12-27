@@ -1,0 +1,57 @@
+# 웹 계정 삭제 화면(account-deletion-web). PR에서는 시험만 하고, 배포는 사람이 main에서 직접 실행할 때만 한다.
+# 액션은 내용이 바뀌지 않게 커밋으로 고정한다.
+# 준비할 설정은 account-deletion-web/README.md에 있다.
+name: account-deletion-page
+
+on:
+  pull_request:
+    paths:
+      - "account-deletion-web/**"
+      - ".github/workflows/account-deletion-page.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+      - run: node --test account-deletion-web/*.test.mjs
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}delete-account/
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "22"
+      # 이미 있는 저장소 비밀값을 쓴다. 공개 키가 아니면 build.mjs가 멈춘다.
+      - name: Build
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLIC_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: node account-deletion-web/build.mjs _site/delete-account
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
