@@ -154,4 +154,17 @@ void main() {
       expect(tester.getRect(fab).bottom, lessThanOrEqualTo(card.top));
     });
   }
+
+  testWidgets('키보드가 화면을 거의 다 가려 카드 자리가 없어도 오류가 나지 않는다', (tester) async {
+    await open(tester, size: const Size(411, 860), scale: 1, select: false);
+    final before = tester.getRect(find.byType(GuideCard));
+    for (final keyboard in [300.0, 780.0, 860.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard * 2);
+      await settle(tester, 2);
+      expect(tester.takeException(), isNull, reason: '키보드 $keyboard');
+    }
+    tester.view.resetViewInsets();
+    await settle(tester, 2);
+    expect(tester.getRect(find.byType(GuideCard)), before);
+  });
 }

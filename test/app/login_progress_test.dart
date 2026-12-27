@@ -177,4 +177,87 @@ void main() {
     expect(find.byTooltip('내 계정'), findsOneWidget);
     expect(find.byType(LoginScreen), findsNothing);
   });
+
+  const focusAwayAndBack = [
+    AppLifecycleState.inactive,
+    AppLifecycleState.resumed,
+  ];
+  final button = find.text('카카오 로그인');
+
+  Future<void> tapLogin(WidgetTester tester) async {
+    await tester.tap(button);
+    await settle(tester, 2);
+  }
+
+  testWidgets('분할 화면에서 브라우저에 다녀온 뒤에 열었다는 답이 와도 계속 돌지 않는다', (tester) async {
+    final browser = await open(tester);
+    await openSheet(tester);
+    await tapLogin(tester);
+    states(tester, focusAwayAndBack);
+    browser.requests.single.complete(true);
+    await settle(tester, 2);
+    // 브라우저가 이제 오는 중일 수 있어 잠깐은 풀지 않는다.
+    expect(spinner, findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(spinner, findsNothing);
+    await tapLogin(tester);
+    expect(browser.requests, hasLength(2));
+  });
+
+  testWidgets('알림 창을 내렸다 올린 뒤 브라우저가 뜨면 돌아올 때까지 풀리지 않는다', (tester) async {
+    final browser = await open(tester);
+    await openSheet(tester);
+    await tapLogin(tester);
+    states(tester, focusAwayAndBack);
+    browser.requests.single.complete(true);
+    await settle(tester, 2);
+    expect(spinner, findsOneWidget);
+
+    states(tester, const [AppLifecycleState.inactive]);
+    await tester.pump(const Duration(seconds: 3));
+    expect(spinner, findsOneWidget);
+    expect(browser.requests, hasLength(1));
+
+    states(tester, const [AppLifecycleState.resumed]);
+    await settle(tester, 2);
+    expect(spinner, findsNothing);
+  });
+
+  testWidgets('열었다는 답이 와도 브라우저가 앞에 오기 전에는 풀리지 않는다', (tester) async {
+    final browser = await open(tester);
+    await openSheet(tester);
+    await tapLogin(tester);
+    browser.requests.single.complete(true);
+    await settle(tester, 2);
+    expect(spinner, findsOneWidget);
+    leave(tester);
+    await comeBack(tester);
+    expect(spinner, findsNothing);
+  });
+
+  testWidgets('브라우저를 열지 못하면 오류를 알리고 다시 누를 수 있다', (tester) async {
+    final browser = await open(tester);
+    await openSheet(tester);
+    await tapLogin(tester);
+    browser.requests.last.complete(false);
+    await settle(tester, 3);
+    expect(spinner, findsNothing);
+    expect(find.textContaining('오류'), findsOneWidget);
+
+    await tapLogin(tester);
+    expect(browser.requests, hasLength(2));
+    browser.requests.last.completeError(PlatformException(code: 'x'));
+    await settle(tester, 3);
+    await tapLogin(tester);
+    expect(browser.requests, hasLength(3));
+  });
+
+  testWidgets('버튼을 한 프레임 안에 두 번 눌러도 로그인은 한 번만 시작한다', (tester) async {
+    final browser = await open(tester);
+    await openSheet(tester);
+    await tester.tap(button);
+    await tester.tap(button);
+    await settle(tester, 2);
+    expect(browser.requests, hasLength(1));
+  });
 }
