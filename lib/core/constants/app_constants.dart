@@ -16,6 +16,12 @@ class AppConstants {
   static const String accountDeletionUrl =
       'https://github.com/chonghg22/infowash_flutter/blob/main/ACCOUNT_DELETION.md';
 
+  // ── 이용약관·개인정보처리방침 ─────────────────────────────────
+  static const String termsUrl =
+      'https://github.com/chonghg22/infowash_flutter/blob/main/TERMS.md';
+  static const String privacyPolicyUrl =
+      'https://github.com/chonghg22/infowash_flutter/blob/main/PRIVACY.md';
+
   // ── Google AdMob ──────────────────────────────────────────────
   static const String admobAppId =
       'ca-app-pub-XXXXXXXXXXXXXXXX~XXXXXXXXXX';

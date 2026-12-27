@@ -13,6 +13,7 @@ import '../../../core/utils/submission_id.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/detail_provider.dart';
 import '../../../data/repositories/review_repository.dart';
+import '../../widgets/policy_links.dart';
 import '../../widgets/rating_bar.dart';
 import '../auth/login_screen.dart';
 
@@ -334,7 +335,9 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 20),
+            const Center(child: ReviewPolicyText()),
+            const SizedBox(height: 10),
 
             // ── 제출 버튼 ─────────────────────────────────────
             ElevatedButton(

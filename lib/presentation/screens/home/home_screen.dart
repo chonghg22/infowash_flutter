@@ -23,6 +23,7 @@ import '../auth/login_screen.dart';
 import '../../widgets/data_release_badge.dart';
 import '../../widgets/guide_card.dart';
 import '../../widgets/main_shell.dart' show TabVisibility;
+import '../../widgets/policy_links.dart';
 import '../../widgets/region_sheet.dart';
 import 'home_map.dart';
 
@@ -1309,6 +1310,7 @@ class _AuthButton extends ConsumerWidget {
             showDialog<void>(
               context: context,
               builder: (ctx) => AlertDialog(
+                scrollable: true,
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16)),
                 title: Consumer(
@@ -1322,23 +1324,44 @@ class _AuthButton extends ConsumerWidget {
                   children: [
                     const Text('로그아웃 하시겠습니까?'),
                     const SizedBox(height: 4),
-                    InkWell(
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        context.push(AppRoutes.accountDelete);
-                      },
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 15),
-                        child: Text(
-                          '계정 삭제',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: AppTheme.textSecondary,
-                            decoration: TextDecoration.underline,
+                    for (final (label, open) in <(String, VoidCallback)>[
+                      (
+                        '이용약관',
+                        () => openPolicyPage(context, AppConstants.termsUrl),
+                      ),
+                      (
+                        '개인정보처리방침',
+                        () => openPolicyPage(
+                              context,
+                              AppConstants.privacyPolicyUrl,
+                            ),
+                      ),
+                      (
+                        '차단한 작성자',
+                        () => context.push(AppRoutes.blockedUsers),
+                      ),
+                      (
+                        '계정 삭제',
+                        () => context.push(AppRoutes.accountDelete),
+                      ),
+                    ])
+                      InkWell(
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          open();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 15),
+                          child: Text(
+                            label,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppTheme.textSecondary,
+                              decoration: TextDecoration.underline,
+                            ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ),
                 actions: [

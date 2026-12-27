@@ -1,39 +1,96 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 차단된 사용자 ID 목록을 관리하는 노티파이어
-class BlockListNotifier extends StateNotifier<List<String>> {
-  BlockListNotifier() : super([]) {
-    _load();
+/// 이 기기에서 차단한 작성자. 닉네임은 차단 목록에 보여 줄 이름이다.
+@immutable
+class BlockedUser {
+  const BlockedUser({required this.id, required this.nickname});
+
+  final String id;
+  final String nickname;
+
+  String _encode() => jsonEncode({'id': id, 'nickname': nickname});
+
+  static BlockedUser? _decode(String raw) {
+    try {
+      final json = jsonDecode(raw) as Map<String, dynamic>;
+      return BlockedUser(
+        id: json['id'] as String,
+        nickname: json['nickname'] as String,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// 차단한 작성자 목록. 로그인과 관계없이 이 기기에 저장한다.
+class BlockListNotifier extends StateNotifier<List<BlockedUser>> {
+  BlockListNotifier() : super(const []) {
+    _loaded = _load();
   }
 
   static const _key = 'blocked_users';
 
+  /// 저장된 목록을 읽기 전에 고치면 앞서 차단한 사람이 지워지므로 먼저 기다린다.
+  late final Future<void> _loaded;
+
   Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    state = prefs.getStringList(_key) ?? [];
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_key) ?? const [];
+      if (!mounted) return;
+      state = [for (final raw in saved) ?BlockedUser._decode(raw)];
+    } catch (e) {
+      debugPrint('차단 목록 읽기 실패: ${e.runtimeType}');
+    }
   }
 
-  Future<void> blockUser(String userId) async {
-    if (state.contains(userId)) return;
-    
-    final newState = [...state, userId];
-    state = newState;
-    
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_key, newState);
+  Future<void> block(BlockedUser user) => _update(
+        (list) => [
+          for (final u in list)
+            if (u.id != user.id) u,
+          user,
+        ],
+      );
+
+  Future<void> unblock(String userId) =>
+      _update((list) => [
+            for (final u in list)
+              if (u.id != userId) u,
+          ]);
+
+  /// 저장하지 못하면 화면도 되돌리고 오류를 낸다.
+  Future<void> _update(
+    List<BlockedUser> Function(List<BlockedUser>) change,
+  ) async {
+    await _loaded;
+    final before = state;
+    final next = state = change(before);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = await prefs
+          .setStringList(_key, [for (final u in next) u._encode()]);
+      if (!saved) throw Exception('차단 목록을 저장하지 못함');
+    } catch (_) {
+      if (mounted) state = before;
+      rethrow;
+    }
   }
 
   /// 계정 삭제 시 이 기기에 저장된 차단 목록을 지운다.
   Future<void> clear() async {
-    state = [];
+    await _loaded;
+    state = const [];
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_key);
   }
-
-  bool isBlocked(String userId) => state.contains(userId);
 }
 
-final blockListProvider = StateNotifierProvider<BlockListNotifier, List<String>>((ref) {
+final blockListProvider =
+    StateNotifierProvider<BlockListNotifier, List<BlockedUser>>((ref) {
   return BlockListNotifier();
 });

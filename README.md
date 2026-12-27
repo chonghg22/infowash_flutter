@@ -120,6 +120,7 @@ dart run build_runner build --delete-conflicting-outputs
 | `/detail/:id` | 세차장 상세 | |
 | `/review/:id` | 리뷰 작성 | 로그인 필수 |
 | `/report` | 정보 수정 제안 | 로그인 필수 |
+| `/blocked` | 차단한 작성자 | |
 | `/login` | 로그인 | |
 
 ## 라이선스

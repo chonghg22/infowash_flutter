@@ -7,6 +7,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../providers/auth_provider.dart';
+import '../../widgets/policy_links.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({
@@ -87,80 +88,86 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     return Scaffold(
       backgroundColor: _isBottomSheet ? Colors.transparent : null,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Column(
-            children: [
-              const Spacer(flex: 2),
+        // 가로 화면이나 큰 글자에서 넘치면 밀어서 본다.
+        child: LayoutBuilder(
+          builder: (context, box) => SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: box.maxHeight),
+              child: IntrinsicHeight(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 32),
+                  child: Column(
+                    children: [
+                      const Spacer(flex: 2),
 
-              // ── 로고 영역 ─────────────────────────────────
-              const Icon(
-                Icons.local_car_wash,
-                size: 80,
-                color: AppTheme.primary,
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                AppConstants.appName,
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.primary,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _isBottomSheet ? widget.sheetMessage : '내 주변 셀프세차장을 한눈에',
-                style: const TextStyle(color: AppTheme.textSecondary),
-              ),
+                      // ── 로고 영역 ─────────────────────────────────
+                      const Icon(
+                        Icons.local_car_wash,
+                        size: 80,
+                        color: AppTheme.primary,
+                      ),
+                      const SizedBox(height: 16),
+                      const Text(
+                        AppConstants.appName,
+                        style: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.primary,
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _isBottomSheet ? widget.sheetMessage : '내 주변 셀프세차장을 한눈에',
+                        style: const TextStyle(color: AppTheme.textSecondary),
+                      ),
 
-              const Spacer(flex: 2),
+                      const Spacer(flex: 2),
 
-              // ── 오류 메시지 ───────────────────────────────
-              if (authState is AsyncError)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 16),
-                  child: Text(
-                    '로그인 중 오류가 발생했습니다.',
-                    style: TextStyle(color: AppTheme.error),
+                      // ── 오류 메시지 ───────────────────────────────
+                      if (authState is AsyncError)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 16),
+                          child: Text(
+                            '로그인 중 오류가 발생했습니다.',
+                            style: TextStyle(color: AppTheme.error),
+                          ),
+                        ),
+
+                      // ── 카카오 로그인 ─────────────────────────────
+                      _KakaoLoginButton(
+                        isLoading: authState is AsyncLoading,
+                        onPressed: () => ref
+                            .read(authNotifierProvider.notifier)
+                            .signInWithKakao(),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // ── 취소 / 비로그인 계속하기 ──────────────────
+                      TextButton(
+                        onPressed: () {
+                          if (_isBottomSheet) {
+                            _close();
+                          } else {
+                            context.go(AppRoutes.home);
+                          }
+                        },
+                        child: Text(
+                          _isBottomSheet ? '취소' : '로그인 없이 둘러보기',
+                          style: const TextStyle(color: AppTheme.textSecondary),
+                        ),
+                      ),
+
+                      const Spacer(),
+
+                      // ── 약관 ─────────────────────────────────────
+                      const LoginPolicyText(),
+                      const SizedBox(height: 16),
+                    ],
                   ),
                 ),
-
-              // ── 카카오 로그인 ─────────────────────────────
-              _KakaoLoginButton(
-                isLoading: authState is AsyncLoading,
-                onPressed: () => ref
-                    .read(authNotifierProvider.notifier)
-                    .signInWithKakao(),
               ),
-              const SizedBox(height: 16),
-
-              // ── 취소 / 비로그인 계속하기 ──────────────────
-              TextButton(
-                onPressed: () {
-                  if (_isBottomSheet) {
-                    _close();
-                  } else {
-                    context.go(AppRoutes.home);
-                  }
-                },
-                child: Text(
-                  _isBottomSheet ? '취소' : '로그인 없이 둘러보기',
-                  style: const TextStyle(color: AppTheme.textSecondary),
-                ),
-              ),
-
-              const Spacer(),
-
-              // ── 약관 ─────────────────────────────────────
-              const Text(
-                '로그인 시 서비스 이용약관 및 개인정보 처리방침에 동의합니다.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-              ),
-              const SizedBox(height: 16),
-            ],
+            ),
           ),
         ),
       ),

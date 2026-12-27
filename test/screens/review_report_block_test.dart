@@ -1,0 +1,473 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:infowash/presentation/screens/auth/login_screen.dart';
+import 'package:infowash/presentation/screens/block/blocked_users_screen.dart';
+import 'package:infowash/presentation/screens/detail/detail_screen.dart';
+import 'package:infowash/presentation/widgets/review_report_sheet.dart';
+import 'package:infowash/providers/block_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../support/fake_backend.dart';
+import '../support/pump_app.dart';
+
+const _author = 'aaaaaaaa-1111-4111-8111-111111111111';
+const _other = 'bbbbbbbb-1111-4111-8111-111111111111';
+
+Map<String, dynamic> _review(String id, String userId, String nickname) => {
+      'id': id,
+      'car_wash_id': 'x',
+      'user_id': userId,
+      'nickname': nickname,
+      'score_clean': 3,
+      'score_facility': 3,
+      'score_price': 3,
+      'content': '$nickname의 글',
+      'created_at': '2026-12-01T00:00:00Z',
+    };
+
+void main() {
+  Future<FakeBackend> open(
+    WidgetTester tester, {
+    bool signedIn = false,
+    Size size = const Size(411, 1600),
+    double textScale = 1,
+    Map<String, Object> prefs = const {},
+    List<Map<String, dynamic>>? reviews,
+    List<Override> overrides = const [],
+  }) async {
+    tester.view.physicalSize = size * 3;
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final backend = (await tester.runAsync(
+      () => FakeBackend.start(signedIn: signedIn, prefs: prefs),
+    ))!;
+    backend.on(
+      '/car_wash',
+      (req) => jsonResponse([
+        if (req.url.queryParameters['id'] != null) carWashRow('x'),
+      ]),
+    );
+    backend.json(
+      '/review',
+      reviews ??
+          [_review('r1', _author, '작성자A'), _review('r2', _other, '작성자B')],
+    );
+    await pumpApp(
+      tester,
+      location: '/detail/x',
+      textScale: textScale,
+      overrides: overrides,
+    );
+    return backend;
+  }
+
+  Finder menuOf(String nickname) => find.byTooltip('$nickname님의 리뷰 신고, 차단');
+
+  Future<void> choose(
+    WidgetTester tester,
+    String action, {
+    String nickname = '작성자A',
+  }) async {
+    await tester.ensureVisible(menuOf(nickname));
+    await Scrollable.ensureVisible(
+      tester.element(menuOf(nickname)),
+      alignment: 0.5,
+    );
+    await tester.pump();
+    await tester.tap(menuOf(nickname));
+    await settle(tester, 4);
+    await tester.tap(find.text(action));
+    await settle(tester);
+  }
+
+  Future<void> tapSend(WidgetTester tester) async {
+    await tester.ensureVisible(find.text('신고하기'));
+    await tester.pump();
+    await tester.tap(find.text('신고하기'));
+    await settle(tester);
+  }
+
+  Future<void> pick(WidgetTester tester, String reason) async {
+    await tester.ensureVisible(find.text(reason));
+    await tester.tap(find.text(reason));
+    await tester.pump();
+  }
+
+  Future<void> logIn(
+    WidgetTester tester, [
+    String id = FakeBackend.userId,
+  ]) async {
+    final session = FakeBackend.sessionJson();
+    (session['user'] as Map)['id'] = id;
+    await tester.runAsync(() => Supabase.instance.client.auth
+        .recoverSession(jsonEncode(session)));
+    Supabase.instance.client.auth
+        // ignore: invalid_use_of_internal_member
+        .notifyAllSubscribers(AuthChangeEvent.signedIn);
+    await settle(tester);
+  }
+
+  Future<void> logOut(WidgetTester tester) async {
+    await tester.runAsync(() => Supabase.instance.client.auth
+        .signOut(scope: SignOutScope.local));
+    await settle(tester);
+  }
+
+  List<Map<String, dynamic>> sent(FakeBackend backend) => [
+        for (final r in backend.to('/report'))
+          switch (jsonDecode(r.body)) {
+            [final Map<String, dynamic> row] => row,
+            final row => row as Map<String, dynamic>,
+          },
+      ];
+
+  bool selected(WidgetTester tester, String reason) => tester
+      .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, reason))
+      .selected;
+
+  final received = find.text('신고가 접수되었습니다. 운영팀이 확인합니다.');
+  final sheet = find.text('신고하는 이유');
+
+  group('신고', () {
+    for (final (action, type) in [('리뷰 신고', 'REVIEW'), ('작성자 신고', 'USER')]) {
+      testWidgets('$action는 이유와 함께 본인 이름으로 한 건 보낸다', (tester) async {
+        final backend = await open(tester, signedIn: true);
+        await choose(tester, action);
+        expect(find.byType(LoginScreen), findsNothing);
+        final button = find.widgetWithText(ElevatedButton, '신고하기');
+        expect(tester.widget<ElevatedButton>(button).enabled, isFalse);
+
+        await pick(tester, '광고·도배');
+        await tapSend(tester);
+
+        final request = backend.to('/report').single;
+        expect(request.headers['Content-Profile'], 'infowash');
+        final row = sent(backend).single;
+        expect(row.remove('id'), matches(RegExp(r'^[0-9a-f-]{36}$')));
+        // 작성자의 id나 글은 보내지 않는다.
+        expect(row, {
+          'car_wash_id': 'x',
+          'user_id': FakeBackend.userId,
+          'type': type,
+          'data': {'review_id': 'r1', 'reason': '광고·도배'},
+          'status': 'PENDING',
+        });
+        expect(sheet, findsNothing);
+        expect(received, findsOneWidget);
+        expect(find.byType(DetailScreen), findsOneWidget);
+      });
+    }
+
+    testWidgets('실패하면 알리고 고른 이유를 남긴다. 다시 보내면 같은 id를 쓴다', (tester) async {
+      final backend = await open(tester, signedIn: true);
+      backend.offline('/report');
+      await choose(tester, '리뷰 신고');
+      await pick(tester, '기타');
+      await tapSend(tester);
+      expect(find.textContaining('접수하지 못했어요. 네트워크'), findsOneWidget);
+      expect(received, findsNothing);
+      expect(selected(tester, '기타'), isTrue);
+
+      // 앞의 것이 실제로는 저장돼 있던 경우
+      backend.json(
+        '/report',
+        {
+          'code': '23505',
+          'message':
+              'duplicate key value violates unique constraint "report_pkey"',
+        },
+        status: 409,
+      );
+      await tapSend(tester);
+      final rows = sent(backend);
+      expect(rows, hasLength(2));
+      expect(rows[0]['id'], rows[1]['id']);
+      expect(received, findsOneWidget);
+      expect(sheet, findsNothing);
+    });
+
+    testWidgets('빠르게 두 번 눌러도 한 번만 보낸다', (tester) async {
+      final backend = await open(tester, signedIn: true);
+      final hold = Completer<http.Response>();
+      backend.on('/report', (_) => hold.future);
+      await choose(tester, '리뷰 신고');
+      await pick(tester, '기타');
+      final at = tester.getCenter(find.text('신고하기'));
+      await tester.tapAt(at);
+      await tester.tapAt(at);
+      await tester.pump();
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 100));
+      hold.complete(jsonResponse(null, status: 201));
+      await settle(tester);
+      expect(backend.to('/report'), hasLength(1));
+      expect(received, findsOneWidget);
+    });
+
+    testWidgets('보내는 사이 창을 닫아도 결과를 알리고 상세 화면은 그대로다', (tester) async {
+      final backend = await open(tester, signedIn: true);
+      final hold = Completer<http.Response>();
+      backend.on('/report', (_) => hold.future);
+      await choose(tester, '리뷰 신고');
+      await pick(tester, '기타');
+      await tester.tap(find.text('신고하기'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(const Offset(200, 20));
+      await tester.pump();
+      hold.complete(jsonResponse(null, status: 201));
+      await settle(tester);
+      expect(sheet, findsNothing);
+      expect(received, findsOneWidget);
+      expect(find.byType(DetailScreen), findsOneWidget);
+    });
+
+    testWidgets('로그인하지 않았으면 로그인한 뒤 신고 창이 열린다', (tester) async {
+      final backend = await open(tester);
+      await choose(tester, '작성자 신고');
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.text(reviewReportLoginMessage), findsOneWidget);
+      expect(sheet, findsNothing);
+
+      await logIn(tester);
+      expect(find.byType(LoginScreen), findsNothing);
+      expect(find.text('작성자A님을 신고합니다.'), findsOneWidget);
+      await pick(tester, '기타');
+      await tapSend(tester);
+      expect(sent(backend).single['type'], 'USER');
+      expect(find.byType(LoginScreen), findsNothing);
+      expect(find.byType(DetailScreen), findsOneWidget);
+    });
+
+    testWidgets('로그인을 취소하면 상세 화면으로 돌아온다', (tester) async {
+      final backend = await open(tester);
+      await choose(tester, '리뷰 신고');
+      await tester.tap(find.text('취소'));
+      await settle(tester);
+      expect(find.byType(LoginScreen), findsNothing);
+      expect(sheet, findsNothing);
+      expect(find.byType(DetailScreen), findsOneWidget);
+      expect(backend.to('/report'), isEmpty);
+    });
+
+    testWidgets('로그인하고 보니 내 리뷰면 신고 창 대신 알린다', (tester) async {
+      final backend = await open(tester);
+      await choose(tester, '리뷰 신고');
+      await logIn(tester, _author);
+      expect(sheet, findsNothing);
+      expect(find.text(ownReviewMessage), findsOneWidget);
+      expect(menuOf('작성자A'), findsNothing);
+      expect(backend.to('/report'), isEmpty);
+    });
+
+    testWidgets('이유를 고르는 사이 로그인이 풀리면 로그인한 뒤 이어서 보낸다', (tester) async {
+      final backend = await open(tester, signedIn: true);
+      await choose(tester, '리뷰 신고');
+      await pick(tester, '개인정보 노출');
+      await logOut(tester);
+      await tapSend(tester);
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(backend.to('/report'), isEmpty);
+
+      await logIn(tester);
+      expect(find.byType(LoginScreen), findsNothing);
+      expect(selected(tester, '개인정보 노출'), isTrue);
+      await tapSend(tester);
+      expect((sent(backend).single['data'] as Map)['reason'], '개인정보 노출');
+      expect(received, findsOneWidget);
+    });
+
+    testWidgets('창을 연 뒤 리뷰를 쓴 계정으로 바꿔 로그인하면 보내지 않는다', (tester) async {
+      final backend = await open(tester, signedIn: true);
+      await choose(tester, '리뷰 신고');
+      await pick(tester, '기타');
+      await logOut(tester);
+      await tapSend(tester);
+      await logIn(tester, _author);
+      await tapSend(tester);
+      expect(find.text(ownReviewMessage), findsOneWidget);
+      expect(backend.to('/report'), isEmpty);
+    });
+  });
+
+  group('차단', () {
+    Future<void> block(WidgetTester tester) async {
+      await choose(tester, '작성자 차단');
+      await tester.tap(find.text('차단'));
+      await settle(tester);
+    }
+
+    testWidgets('로그인 없이 차단하면 그 작성자의 리뷰만 숨기고, 해제하면 다시 보인다',
+        (tester) async {
+      final backend = await open(tester);
+      await block(tester);
+      expect(find.byType(LoginScreen), findsNothing);
+      expect(find.text('작성자A의 글'), findsNothing);
+      expect(find.text('작성자B의 글'), findsOneWidget);
+      expect(find.text('차단한 작성자의 리뷰 1개를 숨겼어요'), findsOneWidget);
+      expect(find.text('차단했어요. 이 작성자의 리뷰를 숨겼습니다.'), findsOneWidget);
+      expect(backend.to('/report'), isEmpty);
+
+      await tester.tap(find.text('차단 관리'));
+      await settle(tester);
+      expect(find.byType(BlockedUsersScreen), findsOneWidget);
+      expect(find.text('작성자A'), findsOneWidget);
+      await tester.tap(find.text('해제'));
+      await settle(tester);
+      expect(find.text('차단한 작성자가 없어요'), findsOneWidget);
+      expect(find.text('차단을 해제했어요'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await settle(tester);
+      expect(find.text('작성자A의 글'), findsOneWidget);
+      expect(find.textContaining('숨겼어요'), findsNothing);
+    });
+
+    testWidgets('확인 창에서 취소하면 차단하지 않는다', (tester) async {
+      await open(tester);
+      await choose(tester, '작성자 차단');
+      await tester.tap(find.text('취소'));
+      await settle(tester);
+      expect(find.text('작성자A의 글'), findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getStringList('blocked_users'), isNull);
+    });
+
+    testWidgets('숨긴 리뷰는 보여 주는 다섯 개에 넣지 않는다', (tester) async {
+      await open(
+        tester,
+        size: const Size(411, 2400),
+        prefs: {
+          'blocked_users': [
+            jsonEncode({'id': _author, 'nickname': '작성자A'}),
+          ],
+        },
+        reviews: [
+          for (var i = 0; i < 3; i++) _review('a$i', _author, '작성자A'),
+          for (var i = 0; i < 6; i++) _review('b$i', _other, '작성자$i'),
+        ],
+      );
+      expect(find.text('차단한 작성자의 리뷰 3개를 숨겼어요'), findsOneWidget);
+      expect(find.text('작성자A의 글'), findsNothing);
+      expect(find.textContaining('의 글'), findsNWidgets(5));
+    });
+
+    testWidgets('저장하지 못하면 숨기지 않고 알린다', (tester) async {
+      await open(
+        tester,
+        overrides: [
+          blockListProvider.overrideWith((ref) => _BrokenBlockList()),
+        ],
+      );
+      await block(tester);
+      expect(find.text('작성자A의 글'), findsOneWidget);
+      expect(find.textContaining('차단하지 못했어요'), findsOneWidget);
+    });
+  });
+
+  testWidgets('내 리뷰에는 메뉴가 없고, 차단한 적이 있어도 숨기지 않는다', (tester) async {
+    await open(
+      tester,
+      signedIn: true,
+      prefs: {
+        'blocked_users': [
+          jsonEncode({'id': FakeBackend.userId, 'nickname': '나'}),
+        ],
+      },
+      reviews: [
+        _review('r1', FakeBackend.userId, '나'),
+        _review('r2', _other, '작성자B'),
+      ],
+    );
+    expect(find.text('나의 글'), findsOneWidget);
+    expect(menuOf('나'), findsNothing);
+    expect(menuOf('작성자B'), findsOneWidget);
+    expect(find.textContaining('숨겼어요'), findsNothing);
+  });
+
+  testWidgets('화면 읽기로 메뉴와 해제 단추를 구분할 수 있다', (tester) async {
+    final handle = tester.ensureSemantics();
+    await open(tester, prefs: {
+      'blocked_users': [
+        jsonEncode({'id': 'someone', 'nickname': '작성자C'}),
+      ],
+    });
+    expect(menuOf('작성자A'), findsOneWidget);
+    expect(menuOf('작성자B'), findsOneWidget);
+    expect(
+      tester.getSemantics(menuOf('작성자A')),
+      isSemantics(isButton: true, hasTapAction: true),
+    );
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+    await choose(tester, '작성자 차단');
+    await tester.tap(find.text('차단'));
+    await settle(tester);
+    await tester.tap(find.text('차단 관리'));
+    await settle(tester);
+    expect(find.bySemanticsLabel('작성자A님 차단 해제'), findsOneWidget);
+    expect(find.bySemanticsLabel('작성자C님 차단 해제'), findsOneWidget);
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    handle.dispose();
+  });
+
+  for (final (name, size) in [
+    ('폭 320', const Size(320, 568)),
+    ('가로 화면', const Size(640, 320)),
+  ]) {
+    testWidgets('$name, 글자 200%에서 넘치지 않는다', (tester) async {
+      final backend = await open(
+        tester,
+        signedIn: true,
+        size: size,
+        textScale: 2,
+        reviews: [_review('r1', _author, '반짝이는세차마스터999')],
+      );
+      backend.offline('/report');
+      const nickname = '반짝이는세차마스터999';
+      expect(tester.takeException(), isNull);
+      await choose(tester, '작성자 신고', nickname: nickname);
+      expect(tester.takeException(), isNull);
+      // 긴 이유도 잘리지 않고 줄을 바꾼다.
+      const long = '거짓이거나 관련 없는 내용';
+      await pick(tester, long);
+      await tester.pump(const Duration(milliseconds: 300));
+      final chip = tester.getRect(find.widgetWithText(ChoiceChip, long));
+      final text = tester.getRect(find.text(long));
+      expect(chip.contains(text.topLeft), isTrue);
+      expect(chip.contains(text.bottomRight), isTrue);
+      expect(chip.right, lessThanOrEqualTo(size.width));
+      await tapSend(tester);
+      expect(find.textContaining('접수하지 못했어요'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+
+      await choose(tester, '작성자 차단', nickname: nickname);
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.text('차단'));
+      await tester.tap(find.text('차단'));
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.text('차단 관리'));
+      await Scrollable.ensureVisible(
+        tester.element(find.text('차단 관리')),
+        alignment: 0.3,
+      );
+      await tester.pump();
+      await tester.tap(find.text('차단 관리'));
+      await settle(tester);
+      expect(find.text('해제'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+}
+
+class _BrokenBlockList extends BlockListNotifier {
+  @override
+  Future<void> block(BlockedUser user) async => throw Exception('저장소 오류');
+}

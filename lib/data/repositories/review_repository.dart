@@ -7,6 +7,15 @@ import '../models/review.dart';
 bool isAlreadySaved(PostgrestException e) =>
     e.code == '23505' && e.message.contains('_pkey');
 
+/// 무엇을 신고하는지. [type]은 report 표에 저장하는 값이다.
+enum ReviewReportTarget {
+  review('REVIEW'),
+  author('USER');
+
+  const ReviewReportTarget(this.type);
+  final String type;
+}
+
 class ReviewRepository {
   ReviewRepository(this._client);
 
@@ -57,6 +66,31 @@ class ReviewRepository {
         'score_price': scorePrice,
         'content': content,
         'images': imageUrls,
+      });
+    } on PostgrestException catch (e) {
+      if (!isAlreadySaved(e)) rethrow;
+    }
+  }
+
+  /// 리뷰나 작성자를 신고한다. 같은 [id]로 이미 저장돼 있으면 성공으로 본다.
+  ///
+  /// 작성자 신고도 리뷰 id만 남긴다. 작성자가 계정을 지운 뒤 신고에 그 사람의 정보가
+  /// 남지 않게 하기 위해서다.
+  Future<void> report({
+    required String id,
+    required Review review,
+    required ReviewReportTarget target,
+    required String userId,
+    required String reason,
+  }) async {
+    try {
+      await _client.schema(_schema).from('report').insert({
+        'id': id,
+        'car_wash_id': review.carWashId,
+        'user_id': userId,
+        'type': target.type,
+        'data': {'review_id': review.id, 'reason': reason},
+        'status': 'PENDING',
       });
     } on PostgrestException catch (e) {
       if (!isAlreadySaved(e)) rethrow;
