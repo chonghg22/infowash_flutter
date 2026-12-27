@@ -130,28 +130,37 @@ class _ReviewReportFormState extends ConsumerState<_ReviewReportForm> {
         children: [
           Text('신고하는 이유', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final reason in reviewReportReasons)
-                ChoiceChip(
-                  // 글자가 크면 자르지 않고 줄을 바꾼다.
-                  label: Text(reason, maxLines: 3, softWrap: true),
-                  selected: _reason == reason,
-                  selectedColor: AppTheme.primary,
-                  checkmarkColor: Colors.white,
-                  labelStyle: TextStyle(
-                    fontSize: 13,
-                    color:
-                        _reason == reason ? Colors.white : AppTheme.textPrimary,
-                    fontWeight:
-                        _reason == reason ? FontWeight.w600 : FontWeight.normal,
+          LayoutBuilder(
+            builder: (context, box) => Wrap(
+              spacing: 8,
+              children: [
+                for (final reason in reviewReportReasons)
+                  ChoiceChip(
+                    // 글자가 크면 자르지 않고 줄을 바꾼다. 칩은 안쪽 여백을 빼지 않은
+                    // 폭으로 높이를 재므로, 여백을 뺀 폭을 미리 정해 준다.
+                    label: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: box.maxWidth - 40),
+                      child: Text(reason, maxLines: 3, softWrap: true),
+                    ),
+                    selected: _reason == reason,
+                    selectedColor: AppTheme.primary,
+                    // 고를 때 폭이 바뀌어 다른 이유의 자리가 밀리지 않게 한다.
+                    showCheckmark: false,
+                    labelStyle: TextStyle(
+                      fontSize: 13,
+                      color: _reason == reason
+                          ? Colors.white
+                          : AppTheme.textPrimary,
+                      fontWeight: _reason == reason
+                          ? FontWeight.w600
+                          : FontWeight.normal,
+                    ),
+                    onSelected: _isSending
+                        ? null
+                        : (_) => setState(() => _reason = reason),
                   ),
-                  onSelected: _isSending
-                      ? null
-                      : (_) => setState(() => _reason = reason),
-                ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 16),
           if (error != null) ...[

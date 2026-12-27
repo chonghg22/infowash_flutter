@@ -745,6 +745,8 @@ class _ReviewTile extends StatelessWidget {
                 PopupMenuButton<_ReviewAction>(
                   tooltip: '$nickname님의 리뷰 신고, 차단',
                   padding: EdgeInsets.zero,
+                  position: PopupMenuPosition.under,
+                  color: Colors.white,
                   // 누르는 자리는 48, 점은 오른쪽 끝에 맞춘다.
                   icon: const SizedBox.square(
                     dimension: 48,

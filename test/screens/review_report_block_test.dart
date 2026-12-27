@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -415,6 +416,30 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('신고 이유는 화면 폭이 달라도 잘리지 않는다', (tester) async {
+    await open(tester, signedIn: true, textScale: 2);
+    await choose(tester, '리뷰 신고');
+    await pick(tester, '거짓이거나 관련 없는 내용');
+    // 한 줄에 겨우 들어가거나 조금 모자란 폭에서 아랫줄이 잘리기 쉽다.
+    for (var width = 320.0; width <= 440; width += 6) {
+      tester.view.physicalSize = Size(width, 1600) * 3;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      for (final reason in reviewReportReasons) {
+        final text = tester.renderObject<RenderParagraph>(find.descendant(
+          of: find.text(reason),
+          matching: find.byType(RichText),
+        ));
+        expect(
+          text.size.height,
+          greaterThanOrEqualTo(text.getMinIntrinsicHeight(text.size.width)),
+          reason: '폭 $width, $reason',
+        );
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   for (final (name, size) in [
     ('폭 320', const Size(320, 568)),
     ('가로 화면', const Size(640, 320)),
@@ -437,9 +462,13 @@ void main() {
       await pick(tester, long);
       await tester.pump(const Duration(milliseconds: 300));
       final chip = tester.getRect(find.widgetWithText(ChoiceChip, long));
-      final text = tester.getRect(find.text(long));
-      expect(chip.contains(text.topLeft), isTrue);
-      expect(chip.contains(text.bottomRight), isTrue);
+      final text = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(long), matching: find.byType(RichText)),
+      );
+      final fitsInOneLine =
+          text.getMaxIntrinsicWidth(double.infinity) <= text.size.width;
+      final oneLine = text.getMinIntrinsicHeight(double.infinity);
+      expect(fitsInOneLine || text.size.height > oneLine * 1.5, isTrue);
       expect(chip.right, lessThanOrEqualTo(size.width));
       await tapSend(tester);
       expect(find.textContaining('접수하지 못했어요'), findsOneWidget);
