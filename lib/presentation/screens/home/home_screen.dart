@@ -37,6 +37,9 @@ class HomeScreen extends ConsumerStatefulWidget {
 class HomeScreenState extends ConsumerState<HomeScreen> {
   static const _myLocationZoom = 14.0;
 
+  /// 마커가 다 보이려면 좌표에서 화면 끝까지 필요한 여백
+  static const _markerRoom = 40.0;
+
   /// 화면 폭에 반경 10km가 거의 다 들어오는 줌
   static const _wideZoom = 10.2;
   static const _wideRadiusM = 10000;
@@ -61,6 +64,9 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
 
   /// 마지막으로 카메라를 맞춘 내 위치
   Position? _centeredOn;
+
+  /// 내 위치로 지도를 옮긴 뒤, 세차장이 화면에 보이는지 아직 확인하지 않았다.
+  bool _fitPending = false;
 
   /// 지금 지도에 그려 둔 세차장
   Set<CarWash> _drawn = const {};
@@ -159,6 +165,7 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
       }
       _followLocation(location);
     }
+    unawaited(_fitNearest());
     final nearby = ref.read(mapNearbyCarWashesProvider);
     if (nearby.hasError && !nearby.isLoading) {
       ref.invalidate(mapNearbyCarWashesProvider);
@@ -265,6 +272,7 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
     _centeredOn = position;
+    _fitPending = true;
     controller.updateCamera(
       NCameraUpdate.scrollAndZoomTo(
         target: NLatLng(position.latitude, position.longitude),
@@ -272,6 +280,75 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
       ),
     );
   }
+
+  /// 내 위치로 옮긴 직후 한 번만: 반경 안에 세차장이 있는데 화면에 하나도 안 보이면
+  /// 가장 가까운 곳이 보일 만큼 지도를 줄인다.
+  Future<void> _fitNearest() async {
+    final controller = _mapController;
+    final me = _centeredOn;
+    if (!_fitPending || !_visible || _userMovedMap) return;
+    if (controller == null || me == null) return;
+
+    // 내 위치 주변을 다 찾은 뒤에 판단한다.
+    final params = ref.read(mapSearchParamsProvider);
+    final nearby = ref.read(mapNearbyCarWashesProvider);
+    final found = nearby.valueOrNull;
+    if (params == null || nearby.isLoading || nearby.hasError) return;
+    if (found == null || !_isNear(me, params.lat, params.lng)) return;
+    if (params.radiusKm != _radiusFromZoom(_myLocationZoom)) return;
+
+    final camera = await controller.getCameraPosition();
+    if (!mounted || !_fitPending || !_visible || _userMovedMap) return;
+    final target = camera.target;
+    // 아직 옮겨 가는 중이면 멈춘 뒤에 다시 온다.
+    if (!_isNear(me, target.latitude, target.longitude) ||
+        (camera.zoom - _myLocationZoom).abs() > 0.1) {
+      return;
+    }
+    _fitPending = false;
+    if (found.isEmpty || _selectedCarWash != null) return;
+
+    // 검색창 아래부터 화면 끝까지를 보이는 곳으로 친다. 마커는 좌표 위로 솟고
+    // 이름은 아래에 붙으므로 그만큼 안쪽이어야 보인다.
+    final size = context.size!;
+    final safe = MediaQuery.paddingOf(context);
+    double room(double half, double taken) =>
+        math.max(24, half - taken - _markerRoom);
+    final left = room(size.width / 2, safe.left);
+    final right = room(size.width / 2, safe.right);
+    final up = room(
+        size.height / 2, safe.top + _searchBarTop + _searchBarHeight);
+    final down = room(size.height / 2, 0);
+
+    final metersPerDp = controller.getMeterPerDpAtLatitude(
+        latitude: target.latitude, zoom: camera.zoom);
+    final shrink = math.cos(target.latitude * math.pi / 180);
+    var nearest = double.infinity;
+    var needed = 1.0; // 가장 가까운 곳을 담으려면 줄여야 하는 배수
+    for (final cw in found) {
+      final east = (cw.lng - target.longitude) * 111320 * shrink / metersPerDp;
+      final north = (cw.lat - target.latitude) * 110574 / metersPerDp;
+      final times = math.max(
+        east < 0 ? -east / left : east / right,
+        north < 0 ? -north / down : north / up,
+      );
+      if (times <= 1) return;
+      final distance = east * east + north * north;
+      if (distance < nearest) {
+        nearest = distance;
+        needed = times;
+      }
+    }
+    await controller.updateCamera(
+      NCameraUpdate.scrollAndZoomTo(
+        target: target,
+        zoom: camera.zoom - math.log(needed) / math.ln2,
+      ),
+    );
+  }
+
+  bool _isNear(Position me, double lat, double lng) =>
+      Geolocator.distanceBetween(me.latitude, me.longitude, lat, lng) < 100;
 
   /// 현재 위치 버튼: 지도를 옮겨 둔 상태여도 내 위치로 돌아온다.
   Future<void> _goToMyLocation({bool ask = true}) async {
@@ -322,6 +399,8 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
         lng: target.longitude,
         radiusKm: radius,
       );
+      // 결과가 그대로면 새 소식이 오지 않으므로 여기서도 확인한다.
+      unawaited(_fitNearest());
     });
   }
 
@@ -435,6 +514,7 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     final controller = _mapController;
     if (controller == null) return;
     _widened = true;
+    _fitPending = false;
     final camera = await controller.getCameraPosition();
     if (!mounted) return;
     await controller.updateCamera(
@@ -564,6 +644,7 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
     ref.listen(mapNearbyCarWashesProvider, (prev, next) {
       next.whenData(_updateMarkers);
       if (next.isLoading) return;
+      unawaited(_fitNearest());
       if (_zeroCardClosed && (next.valueOrNull?.isNotEmpty ?? false)) {
         setState(() => _zeroCardClosed = false);
       }
@@ -670,7 +751,10 @@ class HomeScreenState extends ConsumerState<HomeScreen> {
               nearbyAsync.whenData(_updateMarkers);
             },
             onCameraChange: (reason, _) {
-              if (reason == NCameraUpdateReason.gesture) _userMovedMap = true;
+              if (reason == NCameraUpdateReason.gesture) {
+                _userMovedMap = true;
+                _fitPending = false;
+              }
             },
             onCameraIdle: _onCameraIdle,
             onMapTapped: () {

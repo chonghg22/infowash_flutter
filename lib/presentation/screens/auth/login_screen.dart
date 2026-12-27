@@ -9,11 +9,14 @@ import '../../../core/theme/app_theme.dart';
 import '../../../providers/auth_provider.dart';
 import '../../widgets/policy_links.dart';
 
+/// 리뷰를 쓰려다 연 로그인 창의 안내
+const reviewLoginMessage = '리뷰 작성은 로그인이 필요해요';
+
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({
     super.key,
     this.onLoginSuccess,
-    this.sheetMessage = '리뷰 작성은 로그인이 필요해요',
+    this.sheetMessage = '카카오 계정으로 로그인해 주세요',
   });
 
   final VoidCallback? onLoginSuccess;

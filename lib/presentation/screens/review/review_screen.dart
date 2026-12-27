@@ -162,7 +162,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   void _askLogin() {
     // 창이 닫힐 때 자판이 다시 올라와 등록 버튼을 가리지 않게 한다.
     FocusManager.instance.primaryFocus?.unfocus();
-    showLoginBottomSheet(context);
+    showLoginBottomSheet(context, message: reviewLoginMessage);
   }
 
   // ── 제출 ──────────────────────────────────────────────────────────────────

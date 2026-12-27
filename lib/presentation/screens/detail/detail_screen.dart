@@ -54,6 +54,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     if (!ref.read(isSignedInProvider)) {
       await showLoginBottomSheet(
         context,
+        message: reviewLoginMessage,
         onLoginSuccess: () => context.push(AppRoutes.reviewPath(carWash.id)),
       );
       return;
@@ -169,6 +170,16 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
             return const Center(child: Text('세차장 정보를 찾을 수 없습니다.'));
           }
 
+          // 옆으로 돌린 휴대폰처럼 낮은 화면에서는 머리 부분과 버튼 줄을 줄인다.
+          final screen = MediaQuery.sizeOf(context);
+          final safe = MediaQuery.paddingOf(context);
+          final low = screen.width > screen.height && screen.height < 480;
+          final headerHeight = !low
+              ? 260.0
+              : carWash.images.isEmpty
+                  ? kToolbarHeight
+                  : screen.height * 0.35;
+
           return Stack(
             children: [
               // ── 스크롤 본문 ────────────────────────────────────────
@@ -176,7 +187,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                 slivers: [
                   // ── SliverAppBar + 이미지 갤러리 ──────────────────
                   SliverAppBar(
-                    expandedHeight: 260,
+                    expandedHeight: headerHeight,
                     pinned: true,
                     actions: [
                       IconButton(
@@ -192,11 +203,14 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                       background: carWash.images.isEmpty
                           ? Container(
                               color: AppTheme.primaryLight,
-                              child: const Icon(
-                                Icons.local_car_wash,
-                                size: 80,
-                                color: Colors.white54,
-                              ),
+                              // 낮은 화면에서는 뒤로 가기 줄만 남아 그림이 겹친다.
+                              child: low
+                                  ? null
+                                  : const Icon(
+                                      Icons.local_car_wash,
+                                      size: 80,
+                                      color: Colors.white54,
+                                    ),
                             )
                           : Stack(
                               fit: StackFit.expand,
@@ -248,7 +262,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                   SliverToBoxAdapter(
                     child: Padding(
                       // 하단 버튼 영역만큼 패딩
-                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 120),
+                      // 옆으로 돌리면 카메라 구멍과 내비게이션 막대가 좌우에 온다.
+                      padding: EdgeInsets.fromLTRB(
+                          20 + safe.left, 20, 20 + safe.right, 120),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -501,10 +517,10 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                     ],
                   ),
                   padding: EdgeInsets.fromLTRB(
-                    16,
-                    12,
-                    16,
-                    MediaQuery.of(context).padding.bottom + 12,
+                    16 + safe.left,
+                    low ? 8 : 12,
+                    16 + safe.right,
+                    safe.bottom + (low ? 8 : 12),
                   ),
                   child: Row(
                     children: [

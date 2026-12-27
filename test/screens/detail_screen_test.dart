@@ -144,6 +144,72 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  group('옆으로 돌린 휴대폰', () {
+    const name = '아주아주 긴 이름의 셀프세차장 강남본점';
+
+    void view(WidgetTester tester, Size size, FakeViewPadding padding) {
+      tester.view.physicalSize = size * 3;
+      tester.view.devicePixelRatio = 3;
+      tester.view.padding = padding;
+      tester.view.viewPadding = padding;
+      addTearDown(tester.view.reset);
+    }
+
+    for (final (label, scale, images) in [
+      ('사진 없음', 1.0, <String>[]),
+      ('사진 없음, 글자 2배', 2.0, <String>[]),
+      ('사진 있음', 1.0, ['https://fake.invalid/a.jpg']),
+      ('사진 있음, 글자 2배', 2.0, ['https://fake.invalid/a.jpg']),
+    ]) {
+      testWidgets('이름과 주소가 버튼 위에 다 보인다 ($label)', (tester) async {
+        // 왼쪽 카메라 구멍 50, 위 상태 막대 28, 아래 내비게이션 24
+        view(tester, const Size(914, 411),
+            const FakeViewPadding(left: 150, top: 84, bottom: 72));
+        await start(tester, rows: {
+          'x': {...carWashRow('x', name: name), 'images': images},
+        });
+        await pumpApp(tester,
+            location: '/detail/x', overrides: overrides, textScale: scale);
+        // 가짜 서버의 사진은 받아지지 않는다.
+        tester.takeException();
+
+        final buttons = tester.getRect(find.byType(OutlinedButton));
+        final title = tester.getRect(find.text(name));
+        expect(title.bottom, lessThan(buttons.top - 8));
+        expect(title.left, greaterThanOrEqualTo(50));
+        expect(buttons.left, greaterThanOrEqualTo(50));
+        final header = tester.getRect(find.byType(FlexibleSpaceBar));
+        expect(buttons.top - header.bottom, greaterThan(140));
+
+        // 밀면 주소까지 읽을 수 있다.
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -150));
+        await tester.pump();
+        expect(tester.getRect(find.text('서울 강남구 1')).bottom,
+            lessThan(buttons.top));
+      });
+    }
+
+    testWidgets('세로 화면은 머리 부분과 버튼 여백이 그대로다', (tester) async {
+      view(tester, const Size(360, 740),
+          const FakeViewPadding(top: 84, bottom: 72));
+      await start(tester, rows: {'x': carWashRow('x', name: name)});
+      await pumpApp(tester, location: '/detail/x', overrides: overrides);
+      expect(tester.getRect(find.byType(FlexibleSpaceBar)).height, 260 + 28);
+      expect(find.byIcon(Icons.local_car_wash), findsOneWidget);
+      final button = tester.getRect(find.byType(OutlinedButton));
+      expect(button.left, 16);
+      expect(740 - button.bottom, 24 + 12);
+    });
+  });
+
+  testWidgets('리뷰 작성에서 연 로그인 창은 리뷰를 말한다', (tester) async {
+    await start(tester, rows: {'x': carWashRow('x')});
+    await pumpApp(tester, location: '/detail/x', overrides: overrides);
+    await tester.tap(find.widgetWithText(ElevatedButton, '리뷰 작성'));
+    await settle(tester);
+    expect(find.text('리뷰 작성은 로그인이 필요해요'), findsOneWidget);
+  });
+
   testWidgets('전화와 즐겨찾기는 화면 읽기로 찾을 수 있다', (tester) async {
     final handle = tester.ensureSemantics();
     await start(tester, rows: {'x': carWashRow('x', phone: '02-1234-5678')});
