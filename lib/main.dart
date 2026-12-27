@@ -11,6 +11,7 @@ import 'core/network/timeout_client.dart';
 import 'core/router/app_router.dart';
 import 'core/router/system_back_scope.dart';
 import 'core/theme/app_theme.dart';
+import 'providers/location_provider.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,16 +35,17 @@ void main() async {
   // ── 사용 측정(Umami) — 실패해도 앱 시작에 영향 없음 ───────────
   await Analytics.init();
 
-  // ── GPS 워밍업 (위치 권한 있을 때 미리 요청) ──────────────────
+  // ── 첫 위치 (권한이 있을 때 지도를 준비하는 동안 미리 받는다) ─
+  // 지도 화면이 쓰는 것과 같은 요청이다. 따로 요청하면 Google 위치 정확도 창이
+  // 두 번 겹쳐 뜬다.
+  final container = ProviderContainer();
   try {
     final permission = await Geolocator.checkPermission();
     if ((permission == LocationPermission.always ||
             permission == LocationPermission.whileInUse) &&
         // 꺼져 있을 때 요청하면 시스템 창이 먼저 뜬다. 안내는 지도 화면이 한다.
         await Geolocator.isLocationServiceEnabled()) {
-      // 결과는 쓰지 않는다. 실패해도 무시한다.
-      Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.low)
-          .ignore();
+      container.read(locationNotifierProvider);
     }
   } catch (_) {}
 
@@ -54,8 +56,9 @@ void main() async {
   );
 
   runApp(
-    const ProviderScope(
-      child: InfoWashApp(),
+    UncontrolledProviderScope(
+      container: container,
+      child: const InfoWashApp(),
     ),
   );
 }

@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/analytics/analytics.dart';
 import '../core/constants/app_constants.dart';
@@ -56,20 +60,86 @@ class LocationNotifier extends AsyncNotifier<Position?> {
     // 마지막으로 알려진 위치가 있으면 즉시 반환 후 백그라운드에서 고정밀 업데이트
     final lastKnown = await Geolocator.getLastKnownPosition();
     if (lastKnown != null) {
-      Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-      ).then((position) {
-        state = AsyncData(position);
-      }).catchError((_) {});
+      // 누른 적 없는 창이 뒤늦게 뜨지 않게, 창을 띄우지 않는 방법으로 받는다.
+      _withoutDialog(const Duration(seconds: 30))
+          .then((position) {
+            state = AsyncData(position);
+          })
+          .catchError((_) {});
       return lastKnown;
     }
 
     // 저장된 위치가 없다(처음 실행). 저정밀 요청은 휴대폰에 캐시된 위치가 없으면
     // 답이 없을 수 있으므로 GPS와 Wi-Fi를 모두 쓰는 요청으로 첫 위치를 받는다.
-    return Geolocator.getCurrentPosition(
-      desiredAccuracy: LocationAccuracy.high,
-      timeLimit: const Duration(seconds: 15),
+    return _locating ??= _firstPosition().whenComplete(() => _locating = null);
+  }
+
+  /// 첫 위치를 받는 중. 겹쳐 요청하면 정확도 창도 겹쳐 뜬다.
+  Future<Position>? _locating;
+
+  /// Google 위치 정확도 창을 거절한 적이 있는지.
+  static const _declinedKey = 'location_accuracy_declined';
+
+  /// 앱이 앞에 있는 동안 위치를 기다리는 시간.
+  static const _waitLimit = Duration(seconds: 15);
+
+  /// 창을 띄운 요청을 아예 그만두는 시간. 앱이 앞에 없어도 흐른다.
+  static const _dialogLimit = Duration(minutes: 2);
+
+  Future<Position> _firstPosition() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!(prefs.getBool(_declinedKey) ?? false)) {
+      try {
+        // Google 위치 정확도가 꺼져 있으면 이 요청이 켤지 묻는 창을 띄운다.
+        return await _whileInForeground(
+          Geolocator.getCurrentPosition(
+            desiredAccuracy: LocationAccuracy.high,
+            timeLimit: _dialogLimit,
+          ),
+          _waitLimit,
+        );
+      } on LocationServiceDisabledException {
+        // 창을 거절해도 같은 오류가 온다. 휴대폰 위치가 켜져 있으면 거절한 것이다.
+        if (!await Geolocator.isLocationServiceEnabled()) {
+          throw const LocationFailure(LocationProblem.serviceOff);
+        }
+        await prefs.setBool(_declinedKey, true);
+      }
+    }
+    return _withoutDialog(_waitLimit);
+  }
+
+  /// Google 위치 서비스를 거치지 않아 정확도 창이 뜨지 않는다.
+  static Future<Position> _withoutDialog(Duration timeLimit) =>
+      Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+        forceAndroidLocationManager: true,
+        timeLimit: timeLimit,
+      );
+
+  /// [budget]은 앱이 앞에 있는 동안에만 흐른다. 정확도 창은 앱 위에 뜨는 다른
+  /// 화면이라, 창을 읽는 동안은 세지 않는다.
+  static Future<T> _whileInForeground<T>(Future<T> future, Duration budget) {
+    final result = Completer<T>();
+    var left = budget.inSeconds;
+    final ticks = Timer.periodic(const Duration(seconds: 1), (ticks) {
+      final state = WidgetsBinding.instance.lifecycleState;
+      if (state != null && state != AppLifecycleState.resumed) return;
+      if (--left > 0) return;
+      ticks.cancel();
+      result.completeError(TimeoutException('위치를 받지 못함', budget));
+    });
+    future.then(
+      (value) {
+        ticks.cancel();
+        if (!result.isCompleted) result.complete(value);
+      },
+      onError: (Object error, StackTrace stack) {
+        ticks.cancel();
+        if (!result.isCompleted) result.completeError(error, stack);
+      },
     );
+    return result.future;
   }
 
   static bool _isGranted(LocationPermission p) =>
@@ -122,10 +192,7 @@ class LocationNotifier extends AsyncNotifier<Position?> {
   /// 길찾기 출발지로 쓸 위치를 짧게 새로 받는다. 못 받으면 null.
   Future<Position?> freshPosition() async {
     try {
-      return await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-        timeLimit: const Duration(seconds: 3),
-      );
+      return await _withoutDialog(const Duration(seconds: 3));
     } catch (_) {
       return null;
     }
@@ -134,8 +201,8 @@ class LocationNotifier extends AsyncNotifier<Position?> {
 
 final locationNotifierProvider =
     AsyncNotifierProvider<LocationNotifier, Position?>(
-  () => LocationNotifier(),
-);
+      () => LocationNotifier(),
+    );
 
 // ── 위치 스트림 (실시간 추적) ──────────────────────────────────────────────────
 final locationStreamProvider = StreamProvider<Position>((ref) {
