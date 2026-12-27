@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<!-- 이 화면의 스크립트와 스타일, Supabase 말고는 아무 데도 연결하지 않는다. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src __SUPABASE_URL__; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>인포워시 계정 삭제</title>
+<meta name="description" content="인포워시 계정과 저장된 정보를 앱 없이 삭제합니다.">
+<meta name="supabase-url" content="__SUPABASE_URL__">
+<meta name="supabase-key" content="__SUPABASE_PUBLIC_KEY__">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<noscript><p class="notice">이 화면은 자바스크립트를 켜야 쓸 수 있습니다.</p></noscript>
+<p class="notice" id="framed" hidden>이 화면은 다른 사이트 안에서 쓸 수 없습니다. 주소를 새 창에서 열어 주세요.</p>
+
+<!-- 다른 사이트 안에 끼워 넣은 것이 아닐 때만 app.js가 보여 준다. -->
+<div id="app" hidden>
+  <header><h1>인포워시 계정 삭제</h1></header>
+  <main>
+    <p class="error" id="error" role="alert" hidden></p>
+
+    <section id="start" hidden>
+      <h2 tabindex="-1">앱 없이 계정을 삭제합니다</h2>
+      <p class="sub">본인 확인을 위해 인포워시에서 쓰던 카카오 계정으로 로그인해 주세요. 로그인만으로는 아무것도 지워지지 않습니다.</p>
+      <button class="kakao" id="login" type="button">카카오 로그인</button>
+    </section>
+
+    <section id="busy" hidden>
+      <h2 tabindex="-1" id="busy-text">확인하고 있어요</h2>
+      <p class="sub">잠시만 기다려 주세요.</p>
+    </section>
+
+    <section id="confirm" hidden>
+      <h2 tabindex="-1" id="who"></h2>
+      <p class="sub" id="who-sub"></p>
+      <ul class="card">
+        <li><b>프로필</b><span>닉네임과 로그인 계정 정보</span></li>
+        <li><b>즐겨찾기</b><span>서버에 저장된 것이 있으면 삭제</span></li>
+        <li><b>리뷰</b><span>작성한 리뷰와 첨부한 사진</span></li>
+        <li><b>제보와 신고</b><span>보낸 정보 수정 제보와 리뷰·작성자 신고</span></li>
+      </ul>
+      <ul class="notes">
+        <li>휴대폰의 앱에 저장된 즐겨찾기와 차단 목록은 여기서 지울 수 없습니다. 앱을 지우거나 앱 데이터를 지우면 없어집니다.</li>
+        <li>같은 카카오 계정으로 운영팀의 다른 앱도 쓰고 있으면 인포워시 자료만 지우고, 그 앱에서 쓰는 로그인 계정은 남깁니다.</li>
+        <li>카카오 계정 자체는 삭제되지 않습니다.</li>
+      </ul>
+      <label class="agree"><input type="checkbox" id="agree"><span>위 내용을 확인했으며 계정 삭제에 동의합니다</span></label>
+      <button class="danger" id="delete" type="button" disabled>계정 삭제</button>
+      <button class="text" id="cancel" type="button">삭제하지 않고 나가기</button>
+    </section>
+
+    <section id="done" hidden>
+      <h2 tabindex="-1" id="done-title"></h2>
+      <p class="sub" id="done-text"></p>
+      <p class="sub">함께 쓰는 컴퓨터라면 카카오에서도 로그아웃해 주세요. 카카오 로그인은 이 브라우저에 남아 있을 수 있습니다.</p>
+    </section>
+
+    <footer>
+      <a href="https://github.com/chonghg22/infowash_flutter/blob/main/ACCOUNT_DELETION.md" rel="noreferrer">계정 삭제 안내</a>
+      <a href="https://github.com/chonghg22/infowash_flutter/blob/main/PRIVACY.md" rel="noreferrer">개인정보처리방침</a>
+      <span>문의: chonghg22@gmail.com</span>
+    </footer>
+  </main>
+</div>
+</body>
+</html>

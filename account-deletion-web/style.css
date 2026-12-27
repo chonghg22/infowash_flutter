@@ -1,0 +1,60 @@
+/* 색과 간격은 앱의 lib/core/theme/app_theme.dart를 따른다. */
+:root {
+  color-scheme: light;
+  --primary: #1565c0;
+  --error: #d32f2f;
+  --text: #1a1a1a;
+  --sub: #616161;
+  --line: #e0e0e0;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  background: #f5f7fa;
+  color: var(--text);
+  font: 1rem/1.6 Roboto, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+header { background: var(--primary); color: #fff; padding: 1rem; text-align: center; }
+h1 { margin: 0; font-size: 1.125rem; font-weight: 600; }
+main { max-width: 30rem; margin: 0 auto; padding: 1.5rem 1.25rem 2.5rem; }
+h2 { margin: 0 0 .5rem; font-size: 1.125rem; line-height: 1.4; outline: none; }
+.sub { margin: 0 0 1.25rem; color: var(--sub); font-size: .875rem; }
+.notice { margin: 3rem 1.25rem; text-align: center; }
+.error {
+  margin: 0 0 1.25rem;
+  padding: .75rem 1rem;
+  border: 1px solid var(--error);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--error);
+  font-size: .875rem;
+}
+button {
+  display: block;
+  width: 100%;
+  min-height: 3.25rem;
+  padding: .75rem 1rem;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid #29b6f6; outline-offset: 2px; }
+.kakao { background: #fee500; color: #191919; }
+.danger { background: var(--error); color: #fff; }
+.danger:disabled { background: var(--line); color: #6b6b6b; cursor: default; }
+.text { margin-top: .5rem; background: none; color: var(--primary); }
+.card { list-style: none; margin: 0 0 1rem; padding: .5rem 1rem; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
+.card li { padding: .5rem 0; font-size: .875rem; }
+.card b, .card span { display: block; }
+.card span { color: var(--sub); font-size: .8125rem; }
+.notes { margin: 0 0 1rem; padding-left: 1.125rem; color: var(--sub); font-size: .8125rem; }
+.agree { display: flex; gap: .75rem; align-items: center; min-height: 3rem; margin-bottom: .75rem; cursor: pointer; }
+.agree input { flex: none; width: 1.375rem; height: 1.375rem; margin: 0; accent-color: var(--primary); }
+footer { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: 2rem; font-size: .8125rem; color: var(--sub); }
+footer a { color: var(--primary); padding: .5rem 0; }
+footer span { padding: .5rem 0; }
