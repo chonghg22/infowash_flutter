@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -171,6 +173,39 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
     }
   }
 
+  static const _callbackScheme = 'io.supabase.infowash';
+
+  // 빈 스코프로 기본 스코프 요청 방지 (KOE205 해결)
+  static const _kakaoParams = {'scope': ''};
+
+  /// 네이티브 쪽은 ios/Runner/WebLogin.swift에 있다.
+  static const _webLoginChannel = MethodChannel('com.infowash.app/web_login');
+
+  /// iOS는 앱 안의 인증 창에서 로그인한다. 돌아온 주소나 취소를 바로 알려 주므로
+  /// 앱을 떠났다 돌아왔는지 볼 필요가 없다.
+  Future<void> _signInOnIos() async {
+    final auth = Supabase.instance.client.auth;
+    try {
+      final login = await auth.getOAuthSignInUrl(
+        provider: OAuthProvider.kakao,
+        redirectTo: '$_callbackScheme://login-callback',
+        queryParams: _kakaoParams,
+      );
+      final callback = await _webLoginChannel.invokeMethod<String>(
+        'start',
+        {'url': login.url, 'scheme': _callbackScheme},
+      );
+      if (callback != null) await auth.getSessionFromUrl(Uri.parse(callback));
+      _opening = false;
+      _awaitingResult = false;
+      _resetIfLoading();
+    } catch (e, st) {
+      _opening = false;
+      _awaitingResult = true;
+      _onLoginFailed(e, st);
+    }
+  }
+
   Future<void> signInWithKakao() async {
     if (_opening) return;
     _opening = true;
@@ -179,16 +214,15 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
     _resumedWhileOpening = false;
     _graceTimer?.cancel();
     state = const AsyncValue.loading();
+    if (defaultTargetPlatform == TargetPlatform.iOS) return _signInOnIos();
     try {
       // redirectTo: Supabase가 카카오 인증 처리 완료 후 앱으로 돌아올 딥링크
       // (카카오 → Supabase 콜백은 Supabase가 자동 처리, 별개의 URL)
       final opened = await Supabase.instance.client.auth.signInWithOAuth(
         OAuthProvider.kakao,
-        redirectTo: 'io.supabase.infowash://login-callback',
+        redirectTo: '$_callbackScheme://login-callback',
         authScreenLaunchMode: LaunchMode.externalApplication,
-        queryParams: {
-          'scope': '', // 빈 스코프로 기본 스코프 요청 방지 (KOE205 해결)
-        },
+        queryParams: _kakaoParams,
       );
       if (!opened) throw Exception('로그인 창을 열지 못했습니다.');
       // 브라우저가 열리고 즉시 반환됨 — 실제 로그인 완료는 authSessionProvider가 감지

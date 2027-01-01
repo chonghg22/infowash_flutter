@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -97,6 +98,21 @@ void main() {
   /// 남은 요청의 시간 제한까지 보낸다.
   Future<void> drain(WidgetTester tester) =>
       tester.pump(const Duration(minutes: 5));
+
+  testWidgets('iPhone과 iPad는 정확도를 묻지 않고 한 가지 방법으로만 찾는다', (tester) async {
+    var asked = 0;
+    final p = phone()
+      ..accuracy = () async {
+        asked++;
+        return null;
+      };
+    final c = open(tester);
+    await tester.pump(second);
+    expect(location(c).value?.latitude, 35.0);
+    await tester.runAsync(notifier(c).refresh);
+    expect(p.requests, ['gps', 'gps']);
+    expect(asked, 0);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
 
   group('정확도를 켠 사람은 Google 경로를 쓴다', () {
     testWidgets('GPS만 답이 없어도 첫 위치를 받는다', (tester) async {

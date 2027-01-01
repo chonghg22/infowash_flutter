@@ -101,6 +101,21 @@ keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab   #
 
 업로드 전 `pubspec.yaml`의 `+빌드번호`(versionCode)가 Play Console 최신 값보다 큰지 확인합니다.
 
+### iOS (iPhone, iPad)
+
+Xcode 26과 iOS 15 이상이 필요합니다. 플러그인은 모두 Swift Package Manager로 받으므로 CocoaPods는 쓰지 않습니다.
+
+```bash
+flutter run -d <시뮬레이터> --dart-define-from-file=.env
+flutter build ios --simulator --debug --dart-define-from-file=.env
+```
+
+- 번들 ID는 Android와 같은 `com.infowash.app`입니다. 네이버 클라우드 콘솔의 Maps Application에 이 값을 iOS Bundle ID로 등록해야 지도가 나옵니다.
+- 네이버 지도 SDK는 `Package.resolved`에서 3.23.0으로 고정합니다. 3.24.3은 iOS 15 이상만 지원해 `flutter_naver_map` 1.4.4와 함께 빌드되지 않습니다.
+- 키는 모두 위의 `.env`에서 읽습니다. `ios/` 안에는 키를 쓰지 않습니다.
+- 카카오 로그인은 앱 안의 인증 창(`ios/Runner/WebLogin.swift`)에서 하고 `io.supabase.infowash://login-callback`으로 돌아옵니다.
+- 실제 기기 설치와 App Store 업로드에는 Xcode에서 서명 팀을 골라야 합니다.
+
 ### 3. 코드 생성
 
 Freezed/json_serializable 모델 변경 시:

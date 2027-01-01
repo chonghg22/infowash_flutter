@@ -94,6 +94,25 @@ void main() {
     expect(find.text('물이 세고 자리가 넓어서 좋았어요'), findsOneWidget);
   });
 
+  for (final (platform, sent) in [
+    (TargetPlatform.iOS, 0),
+    (TargetPlatform.android, 1),
+  ]) {
+    testWidgets('욕설은 iOS에서만 올리기 전에 막는다', (tester) async {
+      final backend =
+          (await tester.runAsync(() => FakeBackend.start(signedIn: true)))!;
+      await pumpApp(tester, location: '/review/w1');
+      await fill(tester);
+      await tester.enterText(find.byType(TextField), '아 씨발 물이 너무 약하네요');
+      await submit(tester);
+      final posts =
+          backend.to('/rest/v1/review').where((r) => r.method == 'POST');
+      expect(posts, hasLength(sent));
+      expect(find.textContaining('욕설이 들어 있어'),
+          sent == 0 ? findsOneWidget : findsNothing);
+    }, variant: TargetPlatformVariant.only(platform));
+  }
+
   testWidgets('등록 실패는 원문 오류 없이 알리고 쓴 내용을 남긴다', (tester) async {
     final backend =
         (await tester.runAsync(() => FakeBackend.start(signedIn: true)))!;
