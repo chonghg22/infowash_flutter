@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -20,6 +21,12 @@ Future<ProviderContainer> pumpApp(
   double textScale = 1,
   FakeMap? map,
 }) async {
+  // iOS의 Apple 로그인 버튼은 네이티브가 그린다.
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(
+      SystemChannels.platform_views, (_) async => null);
+  addTearDown(() => messenger.setMockMethodCallHandler(
+      SystemChannels.platform_views, null));
   final container = ProviderContainer(overrides: [
     homeMapBuilderProvider.overrideWithValue((map ?? FakeMap()).build),
     ...overrides,

@@ -13,6 +13,7 @@ final class WebLogin: NSObject, ASWebAuthenticationPresentationContextProviding 
   private var session: ASWebAuthenticationSession?
   private var anchor: UIWindow?
   private var reply: FlutterResult?
+  private var current: UUID?
 
   func register(with messenger: FlutterBinaryMessenger) {
     FlutterMethodChannel(name: Self.channelName, binaryMessenger: messenger)
@@ -31,30 +32,35 @@ final class WebLogin: NSObject, ASWebAuthenticationPresentationContextProviding 
       return result(FlutterError(code: "already_running", message: nil, details: nil))
     }
     // 창 없이 시작하면 완료 처리가 불리지 않아 로그인 버튼이 계속 돈다.
-    guard let window = Self.visibleWindow() else {
+    guard let window = UIWindow.visible else {
       return result(FlutterError(code: "no_window", message: nil, details: nil))
     }
+    let id = UUID()
     let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) {
       [weak self] callback, error in
       if let callback {
-        self?.finish(callback.absoluteString)
+        self?.finish(id, callback.absoluteString)
       } else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
-        self?.finish(nil)
+        self?.finish(id, nil)
       } else {
-        self?.finish(FlutterError(code: "failed", message: error?.localizedDescription, details: nil))
+        self?.finish(
+          id, FlutterError(code: "failed", message: error?.localizedDescription, details: nil))
       }
     }
     session.presentationContextProvider = self
     self.session = session
+    current = id
     anchor = window
     reply = result
     if !session.start() {
-      finish(FlutterError(code: "not_started", message: nil, details: nil))
+      finish(id, FlutterError(code: "not_started", message: nil, details: nil))
     }
   }
 
-  /// 답은 한 번만 보낸다. 시작하지 못한 뒤에 완료 처리가 늦게 불려도 무시한다.
-  private func finish(_ value: Any?) {
+  /// 답은 한 번만 보낸다. 앞선 로그인의 완료 처리가 늦게 불려도 지금 로그인을 끝내지 않는다.
+  private func finish(_ id: UUID, _ value: Any?) {
+    guard id == current else { return }
+    current = nil
     let reply = self.reply
     self.reply = nil
     session = nil
@@ -62,14 +68,17 @@ final class WebLogin: NSObject, ASWebAuthenticationPresentationContextProviding 
     reply?(value)
   }
 
-  private static func visibleWindow() -> UIWindow? {
+  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+    anchor ?? ASPresentationAnchor()
+  }
+}
+
+extension UIWindow {
+  /// 로그인 창을 띄울 화면
+  static var visible: UIWindow? {
     let windows = UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
       .flatMap(\.windows)
     return windows.first(where: \.isKeyWindow) ?? windows.first
-  }
-
-  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-    anchor ?? ASPresentationAnchor()
   }
 }

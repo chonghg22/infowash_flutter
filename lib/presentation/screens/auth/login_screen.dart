@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -16,13 +17,13 @@ class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({
     super.key,
     this.onLoginSuccess,
-    this.sheetMessage = '카카오 계정으로 로그인해 주세요',
+    this.sheetMessage,
   });
 
   final VoidCallback? onLoginSuccess;
 
-  /// 바텀시트로 띄웠을 때 앱 이름 아래에 보여 줄 안내
-  final String sheetMessage;
+  /// 바텀시트로 띄웠을 때 앱 이름 아래에 보여 줄 안내. 없으면 로그인 방법을 알린다.
+  final String? sheetMessage;
 
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
@@ -36,6 +37,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   // 로그인 이벤트가 이어서 와도 화면을 두 번 닫지 않는다.
   bool _handled = false;
+
+  /// 마지막에 누른 것이 Apple인지. 진행 표시를 누른 버튼에 보여 준다.
+  bool _usingApple = false;
 
   @override
   void initState() {
@@ -63,6 +67,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authNotifierProvider);
+    final isLoading = authState is AsyncLoading;
 
     // 딥링크 콜백 후 signedIn / initialSession 이벤트 감지 (PKCE 플로우)
     ref.listen<AsyncValue<AuthState>>(authSessionProvider, (_, next) {
@@ -121,7 +126,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        _isBottomSheet ? widget.sheetMessage : '내 주변 셀프세차장을 한눈에',
+                        !_isBottomSheet
+                            ? '내 주변 셀프세차장을 한눈에'
+                            : widget.sheetMessage ??
+                                (appleLoginAvailable
+                                    ? '카카오나 Apple 계정으로 로그인해 주세요'
+                                    : '카카오 계정으로 로그인해 주세요'),
                         style: const TextStyle(color: AppTheme.textSecondary),
                       ),
 
@@ -139,11 +149,30 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                       // ── 카카오 로그인 ─────────────────────────────
                       _KakaoLoginButton(
-                        isLoading: authState is AsyncLoading,
-                        onPressed: () => ref
-                            .read(authNotifierProvider.notifier)
-                            .signInWithKakao(),
+                        isLoading: isLoading && !_usingApple,
+                        onPressed: isLoading
+                            ? null
+                            : () {
+                                _usingApple = false;
+                                ref
+                                    .read(authNotifierProvider.notifier)
+                                    .signInWithKakao();
+                              },
                       ),
+                      if (appleLoginAvailable) ...[
+                        const SizedBox(height: 12),
+                        AppleLoginButton(
+                          isLoading: isLoading && _usingApple,
+                          onPressed: isLoading
+                              ? null
+                              : () {
+                                  _usingApple = true;
+                                  ref
+                                      .read(authNotifierProvider.notifier)
+                                      .signInWithApple();
+                                },
+                        ),
+                      ],
                       const SizedBox(height: 16),
 
                       // ── 취소 / 비로그인 계속하기 ──────────────────
@@ -191,9 +220,8 @@ Future<void> showLoginBottomSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (_) => message == null
-        ? LoginScreen(onLoginSuccess: onLoginSuccess)
-        : LoginScreen(onLoginSuccess: onLoginSuccess, sheetMessage: message),
+    builder: (_) =>
+        LoginScreen(onLoginSuccess: onLoginSuccess, sheetMessage: message),
   );
 }
 
@@ -204,7 +232,7 @@ class _KakaoLoginButton extends StatelessWidget {
   });
 
   final bool isLoading;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
@@ -212,7 +240,7 @@ class _KakaoLoginButton extends StatelessWidget {
       width: double.infinity,
       height: 52,
       child: ElevatedButton(
-        onPressed: isLoading ? null : onPressed,
+        onPressed: onPressed,
         style: ElevatedButton.styleFrom(
           backgroundColor: const Color(0xFFFEE500),
           foregroundColor: const Color(0xFF191919),
@@ -232,6 +260,65 @@ class _KakaoLoginButton extends StatelessWidget {
                 ),
               )
             : const Text('카카오 로그인'),
+      ),
+    );
+  }
+}
+
+/// Apple이 제공하는 버튼(ios/Runner/AppleLogin.swift). 로고와 문구를 직접 그리지 않아
+/// 늘 Apple의 버튼 지침에 맞는다. 모양만 쓰고 누르기와 읽어 주기는 여기서 처리한다.
+class AppleLoginButton extends StatelessWidget {
+  const AppleLoginButton({
+    super.key,
+    required this.isLoading,
+    required this.onPressed,
+  });
+
+  final bool isLoading;
+  final VoidCallback? onPressed;
+
+  /// 카카오 버튼과 같은 모서리
+  static const _radius = 12.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      label: 'Apple로 로그인',
+      onTap: onPressed,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onPressed,
+        child: SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: isLoading
+              ? DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.black,
+                    borderRadius: BorderRadius.circular(_radius),
+                  ),
+                  child: const Center(
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                )
+              : const IgnorePointer(
+                  child: UiKitView(
+                    viewType: 'com.infowash.app/apple_button',
+                    creationParams: _radius,
+                    creationParamsCodec: StandardMessageCodec(),
+                  ),
+                ),
+        ),
       ),
     );
   }

@@ -21,11 +21,12 @@ class FakeBackend {
 
   static const userId = '11111111-1111-4111-8111-111111111111';
 
-  /// [signedIn]이면 로그인된 세션이 저장된 상태로 시작한다.
+  /// [signedIn]이면 로그인된 세션이 저장된 상태로 시작한다. [providers]는 그 계정의 로그인 수단.
   static Future<FakeBackend> start({
     bool signedIn = false,
     bool deepLinks = false,
     Map<String, Object> prefs = const {},
+    List<String> providers = const [],
   }) async {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues(prefs);
@@ -39,7 +40,7 @@ class FakeBackend {
         autoRefreshToken: false,
         detectSessionInUri: deepLinks,
         localStorage: signedIn
-            ? _SessionStorage(jsonEncode(sessionJson()))
+            ? _SessionStorage(jsonEncode(sessionJson(providers)))
             : const EmptyLocalStorage(),
       ),
     );
@@ -63,7 +64,9 @@ class FakeBackend {
 
   static const _idlePath = 'fake_backend_idle';
 
-  static Map<String, dynamic> sessionJson() {
+  static Map<String, dynamic> sessionJson([
+    List<String> providers = const [],
+  ]) {
     String part(Map<String, dynamic> m) =>
         base64Url.encode(utf8.encode(jsonEncode(m))).replaceAll('=', '');
     final exp =
@@ -76,7 +79,12 @@ class FakeBackend {
       'expires_in': 3600,
       'user': {
         'id': userId,
-        'app_metadata': <String, dynamic>{},
+        'app_metadata': <String, dynamic>{
+          if (providers.isNotEmpty) ...{
+            'provider': providers.first,
+            'providers': providers,
+          },
+        },
         'user_metadata': <String, dynamic>{},
         'aud': 'authenticated',
         'created_at': '2026-01-01T00:00:00Z',
@@ -140,6 +148,22 @@ class _SessionStorage extends LocalStorage {
   Future<void> removePersistedSession() async => _session = null;
   @override
   Future<void> persistSession(String s) async => _session = s;
+}
+
+/// Apple 인증 창(ios/Runner/AppleLogin.swift) 대신 쓰는 가짜. 받은 값을 [calls]에 남긴다.
+class FakeApple {
+  FakeApple(Future<Map<String, String>?> Function() answer) {
+    const channel = MethodChannel('com.infowash.app/apple_login');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(Map<String, String>.from(call.arguments as Map));
+      return answer();
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  }
+
+  final List<Map<String, String>> calls = [];
 }
 
 /// url_launcher 채널을 가로채 열린 주소를 기록한다.

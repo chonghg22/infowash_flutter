@@ -31,6 +31,20 @@ final isSignedInProvider = Provider<bool>((ref) {
   return ref.watch(currentUserProvider) != null;
 });
 
+// ── 로그인 수단 ───────────────────────────────────────────────────────────────
+/// Apple 로그인은 iPhone과 iPad에만 있다.
+bool get appleLoginAvailable => defaultTargetPlatform == TargetPlatform.iOS;
+
+/// 지금 계정에 이어진 로그인 수단('kakao', 'apple'). 같은 사람에게 둘 다 있을 수도 있다.
+final loginProvidersProvider = Provider<Set<String>>((ref) {
+  final meta = ref.watch(currentUserProvider)?.appMetadata ?? const {};
+  final providers = meta['providers'];
+  return {
+    if (providers is List) ...providers.whereType<String>(),
+    if (meta['provider'] case final String first) first,
+  };
+});
+
 // ── 사용자 닉네임 ─────────────────────────────────────────────────────────────
 /// 프로필의 닉네임. 처음 로그인한 사용자는 여기서 프로필을 만든다.
 final userNicknameProvider = FutureProvider<String?>((ref) async {
@@ -182,30 +196,73 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
   // 빈 스코프로 기본 스코프 요청 방지 (KOE205 해결)
   static const _kakaoParams = {'scope': ''};
 
-  /// 네이티브 쪽은 ios/Runner/WebLogin.swift에 있다.
+  /// 네이티브 쪽은 ios/Runner의 WebLogin.swift와 AppleLogin.swift에 있다.
   static const _webLoginChannel = MethodChannel('com.infowash.app/web_login');
+  static const _appleLoginChannel =
+      MethodChannel('com.infowash.app/apple_login');
 
-  /// iOS는 앱 안의 인증 창에서 로그인한다. 돌아온 주소나 취소를 바로 알려 주므로
+  /// iOS는 앱 안의 인증 창에서 로그인한다. 결과나 취소를 바로 알려 주므로
   /// 앱을 떠났다 돌아왔는지, 인증 스트림에 오류가 왔는지 볼 필요가 없다.
-  Future<void> _signInOnIos() async {
-    final auth = Supabase.instance.client.auth;
+  Future<void> _signInOnIos(Future<void> Function(GoTrueClient auth) logIn) async {
     try {
-      final login = await auth.getOAuthSignInUrl(
-        provider: OAuthProvider.kakao,
-        redirectTo: '$_callbackScheme://login-callback',
-        queryParams: _kakaoParams,
-      );
-      final callback = await _webLoginChannel.invokeMethod<String>(
-        'start',
-        {'url': login.url, 'scheme': _callbackScheme},
-      );
-      if (callback != null) await auth.getSessionFromUrl(Uri.parse(callback));
+      await logIn(Supabase.instance.client.auth);
       _opening = false;
       _resetIfLoading();
     } catch (e, st) {
       _opening = false;
       _showLoginFailure(e, st);
     }
+  }
+
+  static Future<void> _kakaoOnIos(GoTrueClient auth) async {
+    final login = await auth.getOAuthSignInUrl(
+      provider: OAuthProvider.kakao,
+      redirectTo: '$_callbackScheme://login-callback',
+      queryParams: _kakaoParams,
+    );
+    final callback = await _webLoginChannel.invokeMethod<String>(
+      'start',
+      {'url': login.url, 'scheme': _callbackScheme},
+    );
+    if (callback != null) await auth.getSessionFromUrl(Uri.parse(callback));
+  }
+
+  static Future<void> _appleOnIos(GoTrueClient auth) async {
+    final nonce = auth.generateRawNonce();
+    final answer = await _askApple(nonce: nonce);
+    if (answer == null) return;
+    final idToken = answer['idToken'];
+    if (idToken == null) throw const AuthException('Apple 인증 값이 없습니다.');
+    await auth.signInWithIdToken(
+      provider: OAuthProvider.apple,
+      idToken: idToken,
+      nonce: nonce,
+    );
+  }
+
+  /// Apple 인증 창을 띄운다. 사용자가 닫으면 null.
+  static Future<Map<String, String>?> _askApple({String? nonce}) =>
+      _appleLoginChannel.invokeMapMethod<String, String>(
+        'start',
+        {if (nonce != null) 'nonce': nonce},
+      );
+
+  /// iPhone과 iPad에서만 부른다. 이름과 이메일은 받지 않는다. 닉네임은 카카오처럼 앱이 만든다.
+  Future<void> signInWithApple() async {
+    if (_opening) return;
+    _opening = true;
+    state = const AsyncValue.loading();
+    return _signInOnIos(_appleOnIos);
+  }
+
+  /// 계정을 지우기 직전에 Apple 연결을 끊을 인증 코드를 받는다. 사용자가 닫으면 null.
+  ///
+  /// 코드는 5분 동안 한 번만 쓸 수 있어 로그인할 때 받아 둘 수 없다. 대신 토큰을 서버에
+  /// 저장하지 않아도 된다.
+  Future<String?> appleCodeForDeletion() async {
+    final answer = await _askApple();
+    if (answer == null) return null;
+    return answer['code'] ?? (throw const AuthException('Apple 인증 값이 없습니다.'));
   }
 
   Future<void> signInWithKakao() async {
@@ -215,7 +272,9 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
     _resumedWhileOpening = false;
     _graceTimer?.cancel();
     state = const AsyncValue.loading();
-    if (defaultTargetPlatform == TargetPlatform.iOS) return _signInOnIos();
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      return _signInOnIos(_kakaoOnIos);
+    }
     _awaitingResult = true;
     try {
       // redirectTo: Supabase가 카카오 인증 처리 완료 후 앱으로 돌아올 딥링크
@@ -257,31 +316,42 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
 
   /// 계정 삭제: Edge Function `delete-account`가 JWT로 본인을 확인한 뒤
   /// 스토리지 사진·리뷰·즐겨찾기·제보·프로필·auth 사용자를 삭제한다.
-  /// 성공하면 로컬 세션을 지우고 null, 실패하면 사용자에게 보여줄 사유를 반환한다.
+  /// 성공하면 로컬 세션을 지우고 error는 null, 실패하면 error에 사용자에게 보여줄 사유를 준다.
+  /// [appleCode]가 있으면 서버가 Apple 연결도 끊는다. 끊지 못해도 삭제는 성공이다.
   /// (카카오 연결 끊기는 하지 않는다 — 앱 데이터만 삭제)
-  Future<String?> deleteAccount() async {
+  Future<({String? error, bool appleRevoked})> deleteAccount({
+    String? appleCode,
+  }) async {
+    ({String? error, bool appleRevoked}) failed(String reason) =>
+        (error: reason, appleRevoked: false);
     final client = Supabase.instance.client;
-    if (client.auth.currentSession == null) return '로그인 정보가 없습니다.';
+    if (client.auth.currentSession == null) return failed('로그인 정보가 없습니다.');
+    final bool appleRevoked;
     try {
       // 만료 직전 토큰으로 401이 나지 않도록 먼저 갱신을 시도한다.
       try {
         await client.auth.refreshSession();
       } catch (_) {}
-      final res = await client.functions.invoke('delete-account');
-      if (res.status != 200) return '서버 응답 ${res.status}';
+      final res = await client.functions.invoke(
+        'delete-account',
+        body: appleCode == null ? null : {'apple_code': appleCode},
+      );
+      if (res.status != 200) return failed('서버 응답 ${res.status}');
+      final data = res.data;
+      appleRevoked = data is Map && data['apple_revoked'] == true;
     } on FunctionException catch (e) {
       debugPrint('🗑️ delete-account 실패: ${e.status} ${e.details}');
-      return '서버 응답 ${e.status}';
+      return failed('서버 응답 ${e.status}');
     } catch (e) {
       debugPrint('🗑️ delete-account 오류: ${e.runtimeType}');
-      return '네트워크 연결을 확인해 주세요.';
+      return failed('네트워크 연결을 확인해 주세요.');
     }
     // 서버에서 사용자가 지워졌으므로 로컬 세션만 정리한다.
     try {
       await client.auth.signOut(scope: SignOutScope.local);
     } catch (_) {}
     state = const AsyncValue.data(null);
-    return null;
+    return (error: null, appleRevoked: appleRevoked);
   }
 
   Future<void> signOut() async {
