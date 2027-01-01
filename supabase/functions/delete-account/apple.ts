@@ -27,6 +27,19 @@ const base64url = (data: Uint8Array | string) =>
   btoa(typeof data === 'string' ? data : String.fromCharCode(...data))
     .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 
+/** JSON.parse의 오류 문구에는 읽던 내용이 섞이므로 고정 문구로 바꾼다. */
+// deno-lint-ignore no-explicit-any
+function parse(text: string, decode = (t: string) => t): any {
+  let value;
+  try {
+    value = JSON.parse(decode(text));
+  } catch {
+    // 아래에서 던진다.
+  }
+  if (typeof value !== 'object' || value === null) throw new Error('Apple 응답을 읽지 못함');
+  return value;
+}
+
 async function clientSecret(key: AppleKey): Promise<string> {
   // 줄바꿈이 글자 \n으로 들어간 값도 받는다.
   const pem = key.privateKey.replaceAll('\\n', '\n').replace(/-----[^-]+-----/g, '').replace(/\s/g, '');
@@ -51,8 +64,13 @@ async function clientSecret(key: AppleKey): Promise<string> {
  * 코드의 주인이 [sub]일 때만 연결을 끊는다. 실패하면 예외를 던진다.
  * 예외 문구는 로그에 남으므로 코드, 토큰, sub를 넣지 않는다.
  */
-export async function revokeApple(key: AppleKey, code: string, sub: string): Promise<void> {
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
+export async function revokeApple(
+  key: AppleKey,
+  code: string,
+  sub: string,
+  timeoutMs = TIMEOUT_MS,
+): Promise<void> {
+  const signal = AbortSignal.timeout(timeoutMs);
   const client = { client_id: CLIENT_ID, client_secret: await clientSecret(key) };
   const post = async (path: string, form: Record<string, string>) => {
     const res = await fetch(`${APPLE}/auth/${path}`, {
@@ -66,11 +84,11 @@ export async function revokeApple(key: AppleKey, code: string, sub: string): Pro
     throw new Error(`${path} ${res.status} ${reason}`.trim());
   };
 
-  const token = JSON.parse(await post('token', { grant_type: 'authorization_code', code }));
+  const token = parse(await post('token', { grant_type: 'authorization_code', code }));
   // Apple에서 바로 받은 값이라 서명은 다시 보지 않는다. 기기에 다른 Apple 계정이 로그인되어
   // 있으면 그 사람의 연결이 끊기므로 주인은 확인한다.
-  const claims = JSON.parse(
-    atob(String(token.id_token).split('.')[1].replaceAll('-', '+').replaceAll('_', '/')));
+  const payload = String(token.id_token).split('.')[1] ?? '';
+  const claims = parse(payload.replaceAll('-', '+').replaceAll('_', '/'), atob);
   if (claims.sub !== sub) throw new Error('다른 Apple 계정의 코드');
   if (!token.refresh_token) throw new Error('token 응답에 refresh_token 없음');
   await post('revoke', { token: token.refresh_token, token_type_hint: 'refresh_token' });

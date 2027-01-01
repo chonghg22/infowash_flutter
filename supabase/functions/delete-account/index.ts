@@ -45,8 +45,9 @@ Deno.serve((req: Request) => {
       if (error && !(status >= 400 && status < 500)) throw error;
       const user = error ? null : data?.user;
       if (!user) return null;
+      // Supabase는 sub가 없는 로그인 수단을 만들지 않는다.
       const apple = user.identities?.find((i) => i.provider === 'apple');
-      return { id: user.id, appleSub: apple?.identity_data?.sub ?? apple?.id };
+      return { id: user.id, appleSub: apple?.identity_data?.sub };
     },
     async listOwnedPhotos(uid, limit) {
       const { data, error } = await db.rpc('delete_account_owned_photos', {

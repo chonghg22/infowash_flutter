@@ -11,6 +11,7 @@ void main() {
   const ios = TargetPlatformVariant({TargetPlatform.iOS});
   const path = '/functions/v1/delete-account';
   final linkLeft = find.textContaining('Apple 연결은 남아 있습니다');
+  final kept = find.textContaining('로그인 계정과 Apple 연결은 남겼습니다');
   final deleted = find.textContaining('인포워시에 저장된 계정 정보를 삭제했습니다.');
 
   Future<FakeBackend> open(WidgetTester tester, List<String> providers) async {
@@ -62,49 +63,55 @@ void main() {
     expect(Supabase.instance.client.auth.currentUser, isNull);
   }, variant: ios);
 
-  testWidgets('Apple 확인에 실패해도 코드 없이 삭제한다', (tester) async {
-    FakeApple(() => throw PlatformException(code: 'failed'));
+  for (final (name, answer) in <(String, Future<Map<String, String>?> Function())>[
+    ('닫으면', () async => null),
+    ('실패하면', () => throw PlatformException(code: 'failed')),
+  ]) {
+    testWidgets('Apple 확인을 $name 멈추고 다시 묻는다', (tester) async {
+      final apple = FakeApple(answer);
+      final backend = await open(tester, ['apple']);
+      await delete(tester);
+      expect(find.text('Apple 확인 없이 삭제할까요?'), findsOneWidget);
+      expect(backend.to(path), isEmpty);
+
+      await tester.tap(find.text('그만두기'));
+      await settle(tester);
+      expect(backend.to(path), isEmpty);
+      expect(Supabase.instance.client.auth.currentUser, isNotNull);
+
+      // 다시 눌러 이번에는 그대로 삭제한다.
+      await tester.tap(find.widgetWithText(ElevatedButton, '계정 삭제'));
+      await settle(tester);
+      await tester.tap(find.text('삭제'));
+      await settle(tester);
+      await tester.tap(find.text('그대로 삭제'));
+      await settle(tester, 20);
+      expect(apple.calls, hasLength(2));
+      expect(backend.to(path).single.body, isEmpty);
+      expect(linkLeft, findsOneWidget);
+    }, variant: ios);
+  }
+
+  testWidgets('다른 앱도 쓰는 계정이면 연결을 끊으라고 하지 않고 남긴 까닭을 알린다', (tester) async {
+    FakeApple(() async => {'code': 'fresh'});
     final backend = await open(tester, ['apple']);
+    backend.json(path, {'ok': true, 'login_kept': true});
     await delete(tester);
-    expect(backend.to(path).single.body, isEmpty);
-    expect(linkLeft, findsOneWidget);
-  }, variant: ios);
-
-  testWidgets('Apple 확인을 닫으면 멈추고 다시 묻는다', (tester) async {
-    final apple = FakeApple(() async => null);
-    final backend = await open(tester, ['apple']);
-    await delete(tester);
-    expect(find.text('Apple 확인 없이 삭제할까요?'), findsOneWidget);
-    expect(backend.to(path), isEmpty);
-
-    await tester.tap(find.text('그만두기'));
-    await settle(tester);
-    expect(backend.to(path), isEmpty);
-    expect(Supabase.instance.client.auth.currentUser, isNotNull);
-
-    // 다시 눌러 이번에는 그대로 삭제한다.
-    await tester.tap(find.widgetWithText(ElevatedButton, '계정 삭제'));
-    await settle(tester);
-    await tester.tap(find.text('삭제'));
-    await settle(tester);
-    await tester.tap(find.text('그대로 삭제'));
-    await settle(tester, 20);
-    expect(apple.calls, hasLength(2));
-    expect(backend.to(path).single.body, isEmpty);
-    expect(linkLeft, findsOneWidget);
+    expect(kept, findsOneWidget);
+    expect(find.textContaining('끊을 수 있습니다'), findsNothing);
   }, variant: ios);
 
   testWidgets('카카오 사용자는 Apple 확인 없이 전과 같이 본문 없는 요청을 보낸다', (tester) async {
     final apple = FakeApple(() async => {'code': 'x'});
     final backend = await open(tester, ['kakao']);
+    backend.json(path, {'ok': true, 'login_kept': true});
     expect(find.textContaining('같은 카카오 계정으로'), findsOneWidget);
     expect(find.textContaining('Apple'), findsNothing);
     expect(find.textContaining('앱 없이 삭제'), findsOneWidget);
     await delete(tester);
     expect(apple.calls, isEmpty);
     expect(backend.to(path).single.body, isEmpty);
-    expect(deleted, findsOneWidget);
-    expect(linkLeft, findsNothing);
+    expect(find.text('인포워시에 저장된 계정 정보를 삭제했습니다.'), findsOneWidget);
   },
       variant: const TargetPlatformVariant(
           {TargetPlatform.iOS, TargetPlatform.android}));

@@ -318,15 +318,18 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
   /// 스토리지 사진·리뷰·즐겨찾기·제보·프로필·auth 사용자를 삭제한다.
   /// 성공하면 로컬 세션을 지우고 error는 null, 실패하면 error에 사용자에게 보여줄 사유를 준다.
   /// [appleCode]가 있으면 서버가 Apple 연결도 끊는다. 끊지 못해도 삭제는 성공이다.
+  /// loginKept는 운영팀의 다른 앱도 쓰고 있어 로그인 계정과 Apple 연결을 남겼다는 뜻이다.
   /// (카카오 연결 끊기는 하지 않는다 — 앱 데이터만 삭제)
-  Future<({String? error, bool appleRevoked})> deleteAccount({
+  Future<({String? error, bool appleRevoked, bool loginKept})> deleteAccount({
     String? appleCode,
   }) async {
-    ({String? error, bool appleRevoked}) failed(String reason) =>
-        (error: reason, appleRevoked: false);
+    ({String? error, bool appleRevoked, bool loginKept}) failed(
+      String reason,
+    ) =>
+        (error: reason, appleRevoked: false, loginKept: false);
     final client = Supabase.instance.client;
     if (client.auth.currentSession == null) return failed('로그인 정보가 없습니다.');
-    final bool appleRevoked;
+    final bool appleRevoked, loginKept;
     try {
       // 만료 직전 토큰으로 401이 나지 않도록 먼저 갱신을 시도한다.
       try {
@@ -339,6 +342,7 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
       if (res.status != 200) return failed('서버 응답 ${res.status}');
       final data = res.data;
       appleRevoked = data is Map && data['apple_revoked'] == true;
+      loginKept = data is Map && data['login_kept'] == true;
     } on FunctionException catch (e) {
       debugPrint('🗑️ delete-account 실패: ${e.status} ${e.details}');
       return failed('서버 응답 ${e.status}');
@@ -351,7 +355,7 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
       await client.auth.signOut(scope: SignOutScope.local);
     } catch (_) {}
     state = const AsyncValue.data(null);
-    return (error: null, appleRevoked: appleRevoked);
+    return (error: null, appleRevoked: appleRevoked, loginKept: loginKept);
   }
 
   Future<void> signOut() async {

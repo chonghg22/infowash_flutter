@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 
+import { revokeApple } from '../../functions/delete-account/apple.ts';
 import { env, FakeSupabase } from './harness.mjs';
 
 const ME = '11111111-1111-4111-8111-111111111111';
@@ -34,7 +35,7 @@ beforeEach(() => {
     // 먼저 적는다. 여기서 난 오류는 함수가 삼켜서 시험이 알아채지 못한다.
     sent.push([path, Object.fromEntries(init.body)]);
     assert.ok(!s.users.has(ME), '계정을 지우기 전에는 Apple에 보내지 않는다');
-    return apple[path]();
+    return apple[path](init.signal);
   };
 });
 afterEach(() => {
@@ -106,6 +107,30 @@ describe('연결을 끊지 못해도 계정 삭제는 끝난다', () => {
       assert.ok(s.logs.some((l) => l.includes('apple 실패')));
       assert.ok(s.logs.some((l) => l.includes('apple=failed')));
     });
+  }
+});
+
+for (const step of ['token', 'revoke']) {
+  test(`Apple이 ${step}에 답하지 않으면 제한 시간에 끊는다`, async () => {
+    s.users.delete(ME);
+    apple[step] = (signal) => new Promise((_, reject) => {
+      const late = setTimeout(() => reject(new Error('끊지 않음')), 2000);
+      signal.addEventListener('abort', () => { clearTimeout(late); reject(signal.reason); });
+    });
+    await assert.rejects(
+      revokeApple({ teamId: 'T', keyId: 'K', privateKey: P8 }, CODE, SUB, 30), { name: 'TimeoutError' });
+  });
+}
+
+test('Apple의 답이 깨져도 그 내용은 로그에 남기지 않는다', async () => {
+  for (const body of [`${REFRESH} not json`, `{"refresh_token":"${REFRESH}`, 'null',
+    JSON.stringify({ id_token: `h.${Buffer.from(SUB).toString('base64url')}.s` }), '{"id_token":"x"}',
+    '{"id_token":"h.%%%.s"}']) {
+    if (!s.users.has(ME)) s.addUser(ME);
+    s.logs = [];
+    apple.token = () => new Response(body);
+    onlyLinkLeft(await call());
+    assert.equal(s.logs[0], 'delete-account apple 실패: Apple 응답을 읽지 못함', body);
   }
 });
 

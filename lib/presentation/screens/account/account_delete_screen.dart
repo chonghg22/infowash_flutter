@@ -35,7 +35,7 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
   /// 연결을 직접 끊는 곳(https://support.apple.com/ko-kr/102571)
   static const _appleSettings = '설정 > 내 이름 > Apple로 로그인';
 
-  /// Apple 확인을 닫았을 때. Apple 계정을 확인할 수 없는 사람도 계정은 지울 수 있어야 한다.
+  /// Apple 확인을 닫았거나 실패했을 때. Apple 계정을 확인할 수 없는 사람도 계정은 지울 수 있어야 한다.
   Future<bool> _deleteWithoutApple() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -100,18 +100,18 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
     if (usesApple && appleLoginAvailable) {
       try {
         appleCode = await auth.appleCodeForDeletion();
-        if (!mounted) return;
-        if (appleCode == null && !await _deleteWithoutApple()) {
-          if (mounted) setState(() => _deleting = false);
-          return;
-        }
       } catch (e) {
-        // 확인 창을 열지 못해도 계정은 지운다. 연결이 남은 것은 끝난 뒤에 알린다.
+        // 기기에 Apple 계정이 없을 때도 여기로 온다. 로그인하고 다시 올 수 있게 묻는다.
         debugPrint('Apple 확인 실패: ${e.runtimeType}');
       }
       if (!mounted) return;
+      if (appleCode == null && !await _deleteWithoutApple()) {
+        if (mounted) setState(() => _deleting = false);
+        return;
+      }
+      if (!mounted) return;
     }
-    final (:error, :appleRevoked) =
+    final (:error, :appleRevoked, :loginKept) =
         await auth.deleteAccount(appleCode: appleCode);
 
     if (error == null) {
@@ -125,14 +125,17 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
         }
       }
       router.go(AppRoutes.home);
+      const done = '인포워시에 저장된 계정 정보를 삭제했습니다.';
       messenger.showSnackBar(
-        usesApple && !appleRevoked
-            ? const SnackBar(
-                content: Text('인포워시에 저장된 계정 정보를 삭제했습니다. '
-                    'Apple 연결은 남아 있습니다. $_appleSettings에서 끊을 수 있습니다.'),
-                duration: Duration(seconds: 10),
-              )
-            : const SnackBar(content: Text('인포워시에 저장된 계정 정보를 삭제했습니다.')),
+        !usesApple || appleRevoked
+            ? const SnackBar(content: Text(done))
+            : SnackBar(
+                // 연결을 끊으면 다른 앱의 로그인이 풀릴 수 있어 끊으라고 하지 않는다.
+                content: Text(loginKept
+                    ? '$done 운영팀의 다른 앱에서 쓰고 있어 로그인 계정과 Apple 연결은 남겼습니다.'
+                    : '$done Apple 연결은 남아 있습니다. $_appleSettings에서 끊을 수 있습니다.'),
+                duration: const Duration(seconds: 10),
+              ),
       );
       return;
     }
