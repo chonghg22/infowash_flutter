@@ -1,5 +1,4 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/content_filter.dart';
 import '../../../core/utils/error_message.dart';
 import '../../../core/utils/image_format.dart';
 import '../../../core/utils/submission_id.dart';
@@ -83,6 +83,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
         maxWidth: 1600,
         maxHeight: 1600,
         imageQuality: 85,
+        // iOS는 이 값이 true(기본)면 사진 보관함 권한을 묻는다. Android는 쓰지 않는다.
+        requestFullMetadata: false,
       );
     } catch (e) {
       // 연달아 눌러 선택기가 이미 떠 있는 경우 등
@@ -178,6 +180,12 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('리뷰는 10자 이상 입력해주세요.')),
       );
+      return;
+    }
+    // App Store 심사 지침 1.2는 부적절한 글을 올리기 전에 거르는 방법을 요구한다.
+    if (defaultTargetPlatform == TargetPlatform.iOS &&
+        hasBannedWord(_contentController.text)) {
+      _notify('욕설이 들어 있어 등록할 수 없어요. 고친 뒤 다시 눌러 주세요.');
       return;
     }
 

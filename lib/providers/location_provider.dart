@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -117,6 +118,10 @@ class LocationNotifier extends AsyncNotifier<Position?> {
     Duration? checkLimit,
     Duration limit = _requestLimit,
   }) async {
+    // iPhone과 iPad에는 Google 위치 정확도가 없다.
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      return _request(google: false, limit: limit);
+    }
     // 자동으로 찾을 때는 늦더라도 확인을 더 기다린다. 모르면 실내에서 못 찾을 수 있다.
     checkLimit ??= Duration(seconds: ask ? 1 : 3);
     final accuracyOn = await _accuracyOn(checkLimit) ?? false;

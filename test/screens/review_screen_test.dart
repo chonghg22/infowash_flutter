@@ -94,6 +94,25 @@ void main() {
     expect(find.text('물이 세고 자리가 넓어서 좋았어요'), findsOneWidget);
   });
 
+  for (final (platform, sent) in [
+    (TargetPlatform.iOS, 0),
+    (TargetPlatform.android, 1),
+  ]) {
+    testWidgets('욕설은 iOS에서만 올리기 전에 막는다', (tester) async {
+      final backend =
+          (await tester.runAsync(() => FakeBackend.start(signedIn: true)))!;
+      await pumpApp(tester, location: '/review/w1');
+      await fill(tester);
+      await tester.enterText(find.byType(TextField), '아 씨발 물이 너무 약하네요');
+      await submit(tester);
+      final posts =
+          backend.to('/rest/v1/review').where((r) => r.method == 'POST');
+      expect(posts, hasLength(sent));
+      expect(find.textContaining('욕설이 들어 있어'),
+          sent == 0 ? findsOneWidget : findsNothing);
+    }, variant: TargetPlatformVariant.only(platform));
+  }
+
   testWidgets('등록 실패는 원문 오류 없이 알리고 쓴 내용을 남긴다', (tester) async {
     final backend =
         (await tester.runAsync(() => FakeBackend.start(signedIn: true)))!;
@@ -109,6 +128,7 @@ void main() {
   group('사진', () {
     late Directory dir;
     late List<String> picks;
+    Map<dynamic, dynamic>? pickerArgs;
     final jpeg = img.encodeJpg(img.Image(width: 4, height: 4));
     final png = img.encodePng(img.Image(width: 4, height: 4));
 
@@ -118,7 +138,10 @@ void main() {
       const channel = MethodChannel('plugins.flutter.io/image_picker');
       final m =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      m.setMockMethodCallHandler(channel, (_) async => picks);
+      m.setMockMethodCallHandler(channel, (call) async {
+        pickerArgs = call.arguments as Map;
+        return picks;
+      });
       addTearDown(() => m.setMockMethodCallHandler(channel, null));
     });
 
@@ -158,6 +181,12 @@ void main() {
 
     Iterable<http.Request> uploads(FakeBackend b) =>
         b.requests.where((r) => r.url.path.contains('/storage/v1/object/'));
+
+    testWidgets('사진 보관함 권한이 필요한 정보는 요청하지 않는다', (tester) async {
+      await open(tester);
+      await pick(tester, [file('a.jpg', jpeg)]);
+      expect(pickerArgs?['requestFullMetadata'], isFalse);
+    });
 
     testWidgets('이름이 heic여도 내용이 JPEG면 JPEG로 올린다', (tester) async {
       final (backend, inserts) = await open(tester);
