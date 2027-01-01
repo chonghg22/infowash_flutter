@@ -159,6 +159,10 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
   void _onLoginFailed(Object error, StackTrace stackTrace) {
     if (!_awaitingResult) return;
     _awaitingResult = false;
+    _showLoginFailure(error, stackTrace);
+  }
+
+  void _showLoginFailure(Object error, StackTrace stackTrace) {
     if (_isLoginCancelled(error)) {
       _resetIfLoading();
     } else {
@@ -182,7 +186,7 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
   static const _webLoginChannel = MethodChannel('com.infowash.app/web_login');
 
   /// iOS는 앱 안의 인증 창에서 로그인한다. 돌아온 주소나 취소를 바로 알려 주므로
-  /// 앱을 떠났다 돌아왔는지 볼 필요가 없다.
+  /// 앱을 떠났다 돌아왔는지, 인증 스트림에 오류가 왔는지 볼 필요가 없다.
   Future<void> _signInOnIos() async {
     final auth = Supabase.instance.client.auth;
     try {
@@ -197,24 +201,22 @@ class AuthNotifier extends Notifier<AsyncValue<User?>> {
       );
       if (callback != null) await auth.getSessionFromUrl(Uri.parse(callback));
       _opening = false;
-      _awaitingResult = false;
       _resetIfLoading();
     } catch (e, st) {
       _opening = false;
-      _awaitingResult = true;
-      _onLoginFailed(e, st);
+      _showLoginFailure(e, st);
     }
   }
 
   Future<void> signInWithKakao() async {
     if (_opening) return;
     _opening = true;
-    _awaitingResult = true;
     _leftWhileOpening = false;
     _resumedWhileOpening = false;
     _graceTimer?.cancel();
     state = const AsyncValue.loading();
     if (defaultTargetPlatform == TargetPlatform.iOS) return _signInOnIos();
+    _awaitingResult = true;
     try {
       // redirectTo: Supabase가 카카오 인증 처리 완료 후 앱으로 돌아올 딥링크
       // (카카오 → Supabase 콜백은 Supabase가 자동 처리, 별개의 URL)

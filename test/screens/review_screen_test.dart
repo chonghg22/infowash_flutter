@@ -128,6 +128,7 @@ void main() {
   group('사진', () {
     late Directory dir;
     late List<String> picks;
+    Map<dynamic, dynamic>? pickerArgs;
     final jpeg = img.encodeJpg(img.Image(width: 4, height: 4));
     final png = img.encodePng(img.Image(width: 4, height: 4));
 
@@ -137,7 +138,10 @@ void main() {
       const channel = MethodChannel('plugins.flutter.io/image_picker');
       final m =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      m.setMockMethodCallHandler(channel, (_) async => picks);
+      m.setMockMethodCallHandler(channel, (call) async {
+        pickerArgs = call.arguments as Map;
+        return picks;
+      });
       addTearDown(() => m.setMockMethodCallHandler(channel, null));
     });
 
@@ -177,6 +181,12 @@ void main() {
 
     Iterable<http.Request> uploads(FakeBackend b) =>
         b.requests.where((r) => r.url.path.contains('/storage/v1/object/'));
+
+    testWidgets('사진 보관함 권한이 필요한 정보는 요청하지 않는다', (tester) async {
+      await open(tester);
+      await pick(tester, [file('a.jpg', jpeg)]);
+      expect(pickerArgs?['requestFullMetadata'], isFalse);
+    });
 
     testWidgets('이름이 heic여도 내용이 JPEG면 JPEG로 올린다', (tester) async {
       final (backend, inserts) = await open(tester);

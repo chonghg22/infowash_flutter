@@ -6,7 +6,10 @@ import UIKit
 final class MainViewController: FlutterViewController {
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
-    guard #available(iOS 26.0, *), let window = view.window else { return }
+    // iPhone에는 이 버튼이 없지만 가로 화면에서 같은 계산이 0이 아닌 값을 준다.
+    guard #available(iOS 26.0, *), traitCollection.userInterfaceIdiom == .pad,
+      let window = view.window
+    else { return }
     let below = window.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top
     let extra = max(0, below - window.safeAreaInsets.top)
     if additionalSafeAreaInsets.top != extra { additionalSafeAreaInsets.top = extra }
