@@ -13,6 +13,7 @@ import UIKit
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    MapThreadPriority.keepDefault()
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     webLogin.register(with: engineBridge.applicationRegistrar.messenger())
   }
