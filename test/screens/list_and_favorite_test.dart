@@ -128,4 +128,18 @@ void main() {
     expect(find.text('워시존'), findsNothing);
     expect(find.text('반짝'), findsOneWidget);
   });
+
+  testWidgets('즐겨찾기도 폐업한 곳과 그냥 목록에서 뺀 곳을 나눠 알린다', (tester) async {
+    await tester.runAsync(() => FakeBackend.start(prefs: {
+          'favorite_car_washes': [
+            jsonEncode(carWashRow('a', address: '서울 1', status: 'CLOSED')),
+            jsonEncode(carWashRow('b', address: '서울 2', status: 'HIDDEN')),
+            jsonEncode(carWashRow('c', address: '서울 3')),
+          ],
+        }));
+    await pumpApp(tester, location: '/favorite', base: '/favorite');
+    expect(find.text('목록에서 제외된 곳 · 서울 1'), findsOneWidget);
+    expect(find.text('지금은 목록에 없는 곳 · 서울 2'), findsOneWidget);
+    expect(find.text('서울 3'), findsOneWidget);
+  });
 }

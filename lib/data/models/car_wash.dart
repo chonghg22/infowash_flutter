@@ -55,6 +55,9 @@ class CarWash with _$CarWash {
 extension CarWashStatus on CarWash {
   /// 지도·목록에 나오는 곳인지. 폐업·제외된 곳은 즐겨찾기나 링크로만 열린다.
   bool get isListed => status == 'ACTIVE';
+
+  /// 폐업으로 처리한 곳인지. 그 밖의 이유로 목록에서 뺀 곳은 영업 중일 수 있다.
+  bool get isClosed => status == 'CLOSED';
 }
 
 extension CarWashFacilities on CarWash {

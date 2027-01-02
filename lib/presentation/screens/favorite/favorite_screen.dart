@@ -106,7 +106,8 @@ class FavoriteScreen extends ConsumerWidget {
                         subtitle: Text(
                           cw.isListed
                               ? cw.roadAddress ?? cw.address
-                              : '목록에서 제외된 곳 · ${cw.roadAddress ?? cw.address}',
+                              : '${cw.isClosed ? '목록에서 제외된 곳' : '지금은 목록에 없는 곳'}'
+                                  ' · ${cw.roadAddress ?? cw.address}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(

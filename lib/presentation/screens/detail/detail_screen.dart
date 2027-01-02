@@ -289,7 +289,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                           ),
                           if (!carWash.isListed) ...[
                             const SizedBox(height: 12),
-                            const _NotListedNotice(),
+                            _NotListedNotice(closed: carWash.isClosed),
                           ],
                           const SizedBox(height: 16),
                           const Divider(),
@@ -553,7 +553,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
 // ── 목록에서 빠진 곳 안내 ─────────────────────────────────────────────────────
 class _NotListedNotice extends StatelessWidget {
-  const _NotListedNotice();
+  const _NotListedNotice({required this.closed});
+
+  final bool closed;
 
   @override
   Widget build(BuildContext context) {
@@ -564,9 +566,11 @@ class _NotListedNotice extends StatelessWidget {
         color: Colors.grey.shade200,
         borderRadius: BorderRadius.circular(8),
       ),
-      child: const Text(
-        '폐업 등의 이유로 목록에서 제외된 곳이에요. 방문 전에 확인해 주세요.',
-        style: TextStyle(fontSize: 13, color: AppTheme.textPrimary),
+      child: Text(
+        closed
+            ? '폐업 등의 이유로 목록에서 제외된 곳이에요. 방문 전에 확인해 주세요.'
+            : '지금은 목록에서 보여 드리지 않는 곳이에요. 방문 전에 영업 여부를 확인해 주세요.',
+        style: const TextStyle(fontSize: 13, color: AppTheme.textPrimary),
       ),
     );
   }
