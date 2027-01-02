@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- 앱이 직접 모으는 것만 적는다(PRIVACY.md와 같은 내용). 진단 데이터는 서버의 접속
      기록(IP, 시각, 주소, 통신 프로그램 정보)과 기기 정보다. 플러그인과 지도 SDK는 각자의 파일이 있다.
-     위치 좌표는 주변 검색 요청에만 쓰고 저장하지 않으므로 Apple의 '수집'에 들지 않는다. -->
+     위치 좌표는 주변 검색 요청에만 쓰고 저장하지 않으므로 Apple의 '수집'에 들지 않는다.
+     대략적인 위치는 통계 서버가 접속 IP로 알아내 저장하는 나라·지역이다. -->
 <plist version="1.0">
 <dict>
 	<key>NSPrivacyTracking</key>
@@ -71,6 +72,18 @@
 			<key>NSPrivacyCollectedDataTypePurposes</key>
 			<array>
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeCoarseLocation</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
 			</array>
 		</dict>
 	</array>
