@@ -13,8 +13,8 @@ until docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres; do
   i=$((i + 1)); [ "$i" -lt 60 ] || { docker logs "$name"; exit 1; }
   sleep 1
 done
-for scenario in ${*:-photos shared}; do
-  case $scenario in photos) file=owned_photos_test.sql ;; shared) file=shared_login_test.sql ;; *) echo "모르는 시나리오: $scenario"; exit 2 ;; esac
+for scenario in ${*:-photos shared kakao}; do
+  case $scenario in photos) file=owned_photos_test.sql ;; shared) file=shared_login_test.sql ;; kakao) file=kakao_in_use_test.sql ;; *) echo "모르는 시나리오: $scenario"; exit 2 ;; esac
   docker exec "$name" psql -q -U postgres -c "create database t_$scenario"
   docker exec "$name" psql -qAt -U postgres -d "t_$scenario" -f "/repo/tests/delete-account/$file"
   docker exec "$name" psql -q -U postgres -c "set client_min_messages = warning" -c "drop database t_$scenario with (force)" \

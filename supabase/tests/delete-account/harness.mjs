@@ -34,6 +34,8 @@ export class FakeSupabase {
     this.tables = { review: [], favorite: [], report: [], user_profile: [] };
     this.otherApps = {};         // 다른 앱 표 → 가입한 사용자 id. 계정이 지워지면 함께 지워진다(CASCADE)
     this.noKeepSql = false;      // 20261227100000 SQL을 아직 적용하지 않은 환경
+    this.noKakaoSql = false;     // 20270102000000 SQL을 아직 적용하지 않은 환경
+    this.kakaoNumbers = [];      // 다른 앱이 따로 적어 둔 카카오 회원번호(sharevault.profiles.kakao_id)
     this.calls = [];             // 실행 순서
     this.fail = {};              // 단계 이름 → 남은 실패 횟수
     this.logs = [];
@@ -116,7 +118,14 @@ export class FakeSupabase {
         if (schema !== 'infowash') throw new Error(`모르는 스키마 ${schema}`);
         return {
           // supabase/migrations의 delete_account_* SQL과 같은 규칙
-          rpc: async (fn, { p_user_id, p_limit }) => {
+          rpc: async (fn, { p_user_id, p_limit, p_kakao_id }) => {
+            if (fn === 'delete_account_kakao_in_use') {
+              if (self.noKakaoSql) return { data: null, error: { code: 'PGRST202', message: `Could not find ${fn} ${p_kakao_id}` } };
+              const error = self.#step('kakao_number');
+              if (error) return { data: null, error: { code: '57014', message: `가짜 오류 ${p_kakao_id}` } };
+              if (self.answer?.[fn] !== undefined) return { data: self.answer[fn], error: null };
+              return { data: self.kakaoNumbers.includes(p_kakao_id), error: null };
+            }
             if (fn === 'delete_account_used_elsewhere' || fn === 'delete_account_finish') {
               if (self.noKeepSql) return { data: null, error: { message: `Could not find the function ${fn}` } };
               const check = fn === 'delete_account_used_elsewhere';
@@ -125,8 +134,7 @@ export class FakeSupabase {
               if (self.answer?.[fn] !== undefined) return { data: self.answer[fn], error: null };
               if (check) return { data: self.inOther(p_user_id), error: null };
               if (self.inOther(p_user_id)) return { data: 'kept', error: null };
-              self.#dropUser(p_user_id);
-              return { data: 'deleted', error: null };
+              return { data: self.#dropUser(p_user_id) || self.noKakaoSql ? 'deleted' : 'gone', error: null };
             }
             if (fn !== 'delete_account_owned_photos') throw new Error(`모르는 함수 ${fn}`);
             const error = self.#step('list');

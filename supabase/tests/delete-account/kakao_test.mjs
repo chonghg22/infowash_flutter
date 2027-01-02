@@ -76,7 +76,7 @@ describe('다른 앱도 쓰는 계정의 연결은 끊지 않는다', () => {
     ['확인 답을 알 수 없음', () => { s.answer = { delete_account_used_elsewhere: 'x' }; }],
     ['마지막 확인이 실패', () => { s.fail.auth = 1; }],
     ['마지막 답이 비어 있음', () => { s.answer = { delete_account_finish: null }; }],
-    ['마지막 답을 알 수 없음', () => { s.answer = { delete_account_finish: 'gone' }; }],
+    ['마지막 답을 알 수 없음', () => { s.answer = { delete_account_finish: 'x' }; }],
     ['확인 SQL이 없음', () => { s.noKeepSql = true; }],
     ['사진 삭제가 실패', () => { s.upload(ME, 'a.jpg'); s.fail.storage = 1; }],
   ]) {
@@ -86,6 +86,66 @@ describe('다른 앱도 쓰는 계정의 연결은 끊지 않는다', () => {
       assert.deepEqual(sent, []);
     });
   }
+});
+
+describe('다른 앱이 로그인 계정은 따로 두고 같은 회원번호를 쓰면 연결만 남긴다', () => {
+  test('쓰고 있음: 계정은 지우고 카카오를 부르지 않는다', async () => {
+    s.kakaoNumbers = [OTHER_ID, ID];
+    onlyLinkLeft(await s.call(ME), 'in_use');
+    assert.deepEqual(sent, []);
+  });
+
+  test('다른 사람의 번호만 있으면 끊는다', async () => {
+    s.kakaoNumbers = [OTHER_ID, String(Number(ID)), `${ID}0`];
+    assert.equal((await s.call(ME)).body.kakao_unlinked, true);
+    assert.equal(sent.length, 1);
+  });
+
+  test('계정을 지우는 동안 가입해도 남긴다: 끊기 직전에 본다', async () => {
+    s.hooks.auth = () => { s.kakaoNumbers = [ID]; };
+    onlyLinkLeft(await s.call(ME), 'in_use');
+    assert.deepEqual(sent, []);
+    assert.deepEqual(s.calls.slice(-2), ['auth', 'kakao_number']);
+  });
+
+  for (const [name, change] of [
+    ['확인이 실패', () => { s.fail.kakao_number = 1; }],
+    ['확인 SQL이 없음', () => { s.noKakaoSql = true; }],
+    ['답이 비어 있음', () => { s.answer = { delete_account_kakao_in_use: null }; }],
+    ['답을 알 수 없음', () => { s.answer = { delete_account_kakao_in_use: 'false' }; }],
+    ['예외', () => { s.hooks.kakao_number = () => { throw new TypeError('fetch failed'); }; }],
+  ]) {
+    test(`${name}: 계정은 지우고 끊지 않는다`, async () => {
+      change();
+      onlyLinkLeft(await s.call(ME), 'failed');
+      assert.deepEqual(sent, []);
+      const reason = s.logs.find((l) => l.startsWith('delete-account kakao 실패: '));
+      assert.ok(reason && !s.logs.join().includes(ID), s.logs.join('\n'));
+    });
+  }
+
+  test('키를 넣기 전에도 확인 결과를 볼 수 있다', async () => {
+    delete env.INFOWASH_KAKAO_ADMIN_KEY;
+    s.kakaoNumbers = [ID];
+    onlyLinkLeft(await s.call(ME), 'in_use');
+  });
+
+  test('로그인 계정을 남길 때는 번호를 볼 것도 없다', async () => {
+    s.joinOther('other.member', ME);
+    assert.equal((await s.call(ME)).body.login_kept, true);
+    assert.ok(!s.calls.includes('kakao_number'));
+  });
+});
+
+test('다른 기기에서 먼저 지웠으면 성공으로 답하되 연결은 끊지 않는다', async () => {
+  // 먼저 지운 뒤 같은 사람이 다시 로그인해 새 계정이 같은 번호를 쓰고 있다.
+  s.identities[ME].push(identity('apple', '001.a'));
+  s.hooks.auth = () => { s.users.delete(ME); s.addUser(OTHER); s.identities[OTHER] = [identity('kakao', ID)]; };
+  const res = await s.call(ME, { body: JSON.stringify({ apple_code: 'c' }) });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true });
+  assert.deepEqual(sent, []);
+  assert.ok(s.logs.at(-1).endsWith(' account=gone apple=gone kakao=gone'), s.logs.at(-1));
 });
 
 describe('남의 연결은 끊지 않는다', () => {

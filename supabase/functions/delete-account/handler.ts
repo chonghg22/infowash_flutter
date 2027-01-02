@@ -40,8 +40,10 @@ export interface Deps {
   ): Promise<{ error: Failure }>;
   /** 같은 프로젝트의 다른 앱이 이 로그인 계정을 쓰고 있는지. */
   usedElsewhere(uid: string): Promise<{ data: boolean | null; error: Failure }>;
-  /** 다시 확인하고, 다른 앱이 쓰지 않을 때만 로그인 계정을 지운다. 'deleted' 또는 'kept'. */
+  /** 다시 확인하고, 다른 앱이 쓰지 않을 때만 로그인 계정을 지운다. 'deleted', 'kept', 'gone'(이미 없음). */
   finishAccount(uid: string): Promise<{ data: string | null; error: Failure }>;
+  /** 다른 앱이 이 카카오 회원번호를 따로 적어 두고 쓰는지. 오류에는 회원번호를 넣지 않는다. */
+  kakaoInUse(id: string): Promise<{ data: boolean | null; error: Failure }>;
   /** Apple 연결 끊기. 서버에 Apple 키가 없으면 null. */
   revokeApple: ((code: string, sub: string) => Promise<void>) | null;
   /** 카카오 연결 끊기. 서버에 카카오 키가 없으면 null. */
@@ -129,10 +131,19 @@ async function unlinkApple(
   }
 }
 
-/** 카카오 연결을 끊고 결과를 한 단어로 준다. 계정을 지운 뒤에 부르므로 예외를 던지지 않는다. */
+/**
+ * 카카오 연결을 끊고 결과를 한 단어로 준다. 계정을 지운 뒤에 부르므로 예외를 던지지 않는다.
+ *
+ * 연결은 카카오 앱마다 하나라, 로그인 계정이 달라도 같은 회원번호를 쓰는 앱이 있으면 함께 끊긴다.
+ * 끊기 직전에 보고, 쓰고 있거나 확인하지 못하면 남긴다. 키가 없어도 확인해 키를 넣기 전에 시험할 수 있다.
+ */
 async function unlinkKakao(deps: Deps, id: string): Promise<string> {
-  if (!deps.unlinkKakao) return 'no_key';
   try {
+    const { data, error } = await deps.kakaoInUse(id);
+    if (error) throw new Error(`다른 앱 확인 ${error.message}`);
+    if (typeof data !== 'boolean') throw new Error('다른 앱 확인 응답이 참/거짓이 아님');
+    if (data) return 'in_use';
+    if (!deps.unlinkKakao) return 'no_key';
     return await deps.unlinkKakao(id);
   } catch (e) {
     deps.logError(`delete-account kakao 실패: ${e instanceof Error ? e.message : e}`);
@@ -185,17 +196,18 @@ export async function handleDeleteAccount(
 
     const { data: account, error } = await deps.finishAccount(uid);
     if (error) throw new StepError('delete_auth_user', error.message);
-    if (account !== 'deleted' && account !== 'kept') {
+    if (account !== 'deleted' && account !== 'kept' && account !== 'gone') {
       throw new StepError('delete_auth_user', '알 수 없는 응답');
     }
 
     // 로그인 계정을 정말 지웠을 때만 연결을 끊는다. 다른 앱도 쓰는 계정이면 그 앱의 로그인까지
     // 풀리므로 끊지 않는다. 먼저 끊으면 그 뒤에 다른 앱이 쓰는 것으로 나와도 되돌릴 수 없다.
     // Apple 코드는 한 번만 쓸 수 있어 이 순서가 맞다. 앞에서 실패하면 앱이 새로 받아 온다.
+    // 계정이 이미 없었으면('gone') 먼저 지운 요청이 끊는다. 그 사이 다시 가입했으면 새 계정의 연결이다.
     const deleted = account === 'deleted';
     const [apple, kakao] = await Promise.all([
-      user.appleSub && (deleted ? unlinkApple(deps, appleCode, user.appleSub) : 'kept'),
-      user.kakaoId && (deleted ? unlinkKakao(deps, user.kakaoId) : 'kept'),
+      user.appleSub && (deleted ? unlinkApple(deps, appleCode, user.appleSub) : account),
+      user.kakaoId && (deleted ? unlinkKakao(deps, user.kakaoId) : account),
     ]);
 
     deps.log(
