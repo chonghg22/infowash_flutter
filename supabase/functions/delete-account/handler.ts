@@ -15,9 +15,18 @@ const TABLES = [
 
 type Failure = { message: string } | null;
 
+export interface User {
+  id: string;
+  appleSub?: string;
+  kakaoId?: string;
+}
+
 export interface Deps {
-  /** JWT의 주인. 확인되지 않으면 null. appleSub는 Apple로 로그인한 적이 있을 때만 있다. */
-  getUser(token: string): Promise<{ id: string; appleSub?: string } | null>;
+  /**
+   * JWT의 주인. 확인되지 않으면 null.
+   * appleSub와 kakaoId(카카오 회원번호)는 그 방법으로 로그인한 적이 있을 때만 있다.
+   */
+  getUser(token: string): Promise<User | null>;
   /** 저장소가 기록한 소유자가 uid인 review-images 객체 경로(최대 limit개). */
   listOwnedPhotos(
     uid: string,
@@ -35,6 +44,8 @@ export interface Deps {
   finishAccount(uid: string): Promise<{ data: string | null; error: Failure }>;
   /** Apple 연결 끊기. 서버에 Apple 키가 없으면 null. */
   revokeApple: ((code: string, sub: string) => Promise<void>) | null;
+  /** 카카오 연결 끊기. 서버에 카카오 키가 없으면 null. */
+  unlinkKakao: ((id: string) => Promise<'unlinked' | 'not_linked'>) | null;
   log(message: string): void;
   logError(message: string): void;
 }
@@ -101,15 +112,12 @@ async function readAppleCode(req: Request): Promise<string | null> {
 
 /**
  * Apple 연결을 끊고 결과를 한 단어로 준다. 계정을 지운 뒤에 부르므로 예외를 던지지 않는다.
- * 다른 앱이 쓰는 로그인 계정이면 끊지 않는다. 그 앱의 로그인까지 풀릴 수 있다.
  */
 async function unlinkApple(
   deps: Deps,
-  account: string,
   code: string | null,
   sub: string,
 ): Promise<string> {
-  if (account === 'kept') return 'kept';
   if (!deps.revokeApple) return 'no_key';
   if (!code) return 'no_code';
   try {
@@ -117,6 +125,17 @@ async function unlinkApple(
     return 'revoked';
   } catch (e) {
     deps.logError(`delete-account apple 실패: ${e instanceof Error ? e.message : e}`);
+    return 'failed';
+  }
+}
+
+/** 카카오 연결을 끊고 결과를 한 단어로 준다. 계정을 지운 뒤에 부르므로 예외를 던지지 않는다. */
+async function unlinkKakao(deps: Deps, id: string): Promise<string> {
+  if (!deps.unlinkKakao) return 'no_key';
+  try {
+    return await deps.unlinkKakao(id);
+  } catch (e) {
+    deps.logError(`delete-account kakao 실패: ${e instanceof Error ? e.message : e}`);
     return 'failed';
   }
 }
@@ -170,17 +189,26 @@ export async function handleDeleteAccount(
       throw new StepError('delete_auth_user', '알 수 없는 응답');
     }
 
-    // 코드는 한 번만 쓸 수 있으므로 다 지운 뒤에 쓴다. 앞에서 실패하면 앱이 새로 받아 온다.
-    const apple = user.appleSub ? await unlinkApple(deps, account, appleCode, user.appleSub) : null;
+    // 로그인 계정을 정말 지웠을 때만 연결을 끊는다. 다른 앱도 쓰는 계정이면 그 앱의 로그인까지
+    // 풀리므로 끊지 않는다. 먼저 끊으면 그 뒤에 다른 앱이 쓰는 것으로 나와도 되돌릴 수 없다.
+    // Apple 코드는 한 번만 쓸 수 있어 이 순서가 맞다. 앞에서 실패하면 앱이 새로 받아 온다.
+    const deleted = account === 'deleted';
+    const [apple, kakao] = await Promise.all([
+      user.appleSub && (deleted ? unlinkApple(deps, appleCode, user.appleSub) : 'kept'),
+      user.kakaoId && (deleted ? unlinkKakao(deps, user.kakaoId) : 'kept'),
+    ]);
 
     deps.log(
-      `delete-account 완료 uid=${uid} photos=${photos} account=${account}${apple ? ` apple=${apple}` : ''}`,
+      `delete-account 완료 uid=${uid} photos=${photos} account=${account}` +
+        (apple ? ` apple=${apple}` : '') + (kakao ? ` kakao=${kakao}` : ''),
     );
-    // 앱 1.0.1은 상태 200만 본다. login_kept는 다음 버전이 안내 문구를 고를 때 쓴다.
+    // 앱 1.0.1과 1.1.0은 상태 200만 본다. 나머지는 그 뒤 버전과 웹 화면이 안내를 고를 때 쓴다.
+    // 끊은 것만 알린다. 값이 없으면 연결이 남은 것이다.
     return json(200, {
       ok: true,
       ...(account === 'kept' && { login_kept: true }),
       ...(apple === 'revoked' && { apple_revoked: true }),
+      ...((kakao === 'unlinked' || kakao === 'not_linked') && { kakao_unlinked: true }),
     });
   } catch (e) {
     const step = e instanceof StepError ? e.step : 'unexpected';

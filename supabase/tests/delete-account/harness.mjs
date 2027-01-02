@@ -29,6 +29,7 @@ export class FakeSupabase {
   constructor() {
     this.users = new Set();
     this.identities = {};        // 사용자 id → 로그인 수단
+    this.metadata = {};          // 사용자 id → 사용자가 고칠 수 있는 정보
     this.objects = [];           // { bucket, name, owner_id, owner }
     this.tables = { review: [], favorite: [], report: [], user_profile: [] };
     this.otherApps = {};         // 다른 앱 표 → 가입한 사용자 id. 계정이 지워지면 함께 지워진다(CASCADE)
@@ -87,7 +88,7 @@ export class FakeSupabase {
           }
           const id = token.replace(/^jwt-/, '');
           return self.users.has(id)
-            ? { data: { user: { id, identities: self.identities[id] } }, error: null }
+            ? { data: { user: { id, identities: self.identities[id], user_metadata: self.metadata[id] } }, error: null }
             : { data: { user: null }, error: { message: 'bad jwt', status: 403 } };
         },
         admin: {

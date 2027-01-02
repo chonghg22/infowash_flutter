@@ -4,8 +4,7 @@
 //   1) review-images 버킷에서 저장소 소유자 기록이 본인인 사진 삭제
 //   2) infowash.review / favorite / report / user_profile 행 삭제
 //   3) 로그인 계정(auth.users) 삭제. 같은 프로젝트의 다른 앱도 쓰는 사람이면 남긴다
-//   4) Apple로 로그인한 사람이면 Apple 연결 끊기(apple.ts). 실패해도 삭제는 성공이다
-// 카카오 연결 끊기(unlink)는 하지 않는다(앱 데이터만 삭제).
+//   4) 3에서 정말 지웠으면 Apple과 카카오 연결 끊기(apple.ts, kakao.ts). 실패해도 삭제는 성공이다
 //
 // 먼저 적용할 SQL: supabase/migrations/20261226100000_delete_account_owned_photos.sql
 //                  supabase/migrations/20261227100000_delete_account_keep_shared_login.sql
@@ -13,9 +12,10 @@
 //
 // 꼭 필요한 환경변수는 Supabase가 함수 런타임에 자동 주입하는 값뿐이다:
 //   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
-// Apple 연결 끊기에만 쓰는 값(함수 비밀값으로 넣는다. 없으면 4번만 건너뛴다):
+// 연결 끊기에만 쓰는 값(함수 비밀값으로 넣는다. 없으면 그 연결만 남는다):
 //   INFOWASH_APPLE_TEAM_ID, INFOWASH_APPLE_KEY_ID, INFOWASH_APPLE_PRIVATE_KEY(.p8 내용)
-// service role 값과 Apple 키는 저장소·코드에 두지 않는다.
+//   INFOWASH_KAKAO_ADMIN_KEY(연결 해제만 할 수 있게 만든 어드민 키)
+// service role 값과 Apple, 카카오 키는 저장소·코드에 두지 않는다.
 //
 // 모든 단계는 다시 호출해도 안전(idempotent)하므로, 중간에 실패하면
 // 앱에서 다시 시도하면 된다. 로그인 계정은 마지막에 지운다.
@@ -24,6 +24,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 
 import { appleKey, revokeApple } from './apple.ts';
 import { handleDeleteAccount } from './handler.ts';
+import { kakaoKey, unlinkKakao } from './kakao.ts';
 
 const BUCKET = 'review-images';
 const SCHEMA = 'infowash';
@@ -35,7 +36,9 @@ Deno.serve((req: Request) => {
     { auth: { persistSession: false, autoRefreshToken: false } },
   );
   const db = admin.schema(SCHEMA);
-  const key = appleKey((name) => Deno.env.get(name));
+  const env = (name: string) => Deno.env.get(name);
+  const apple = appleKey(env);
+  const kakao = kakaoKey(env);
 
   return handleDeleteAccount(req, {
     async getUser(token) {
@@ -45,9 +48,10 @@ Deno.serve((req: Request) => {
       if (error && !(status >= 400 && status < 500)) throw error;
       const user = error ? null : data?.user;
       if (!user) return null;
-      // Supabase는 sub가 없는 로그인 수단을 만들지 않는다.
-      const apple = user.identities?.find((i) => i.provider === 'apple');
-      return { id: user.id, appleSub: apple?.identity_data?.sub };
+      // Supabase는 sub가 없는 로그인 수단을 만들지 않는다. 카카오의 sub는 회원번호다.
+      const sub = (provider: string) =>
+        user.identities?.find((i) => i.provider === provider)?.identity_data?.sub;
+      return { id: user.id, appleSub: sub('apple'), kakaoId: sub('kakao') };
     },
     async listOwnedPhotos(uid, limit) {
       const { data, error } = await db.rpc('delete_account_owned_photos', {
@@ -69,7 +73,8 @@ Deno.serve((req: Request) => {
       const { data, error } = await db.rpc('delete_account_finish', { p_user_id: uid });
       return { data, error };
     },
-    revokeApple: key && ((code, sub) => revokeApple(key, code, sub)),
+    revokeApple: apple && ((code, sub) => revokeApple(apple, code, sub)),
+    unlinkKakao: kakao ? (id) => unlinkKakao(kakao, id) : null,
     log: (m) => console.log(m),
     logError: (m) => console.error(m),
   });

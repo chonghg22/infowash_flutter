@@ -32,8 +32,34 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
     (Icons.block, '차단 목록', '이 기기에서 차단한 작성자'),
   ];
 
-  /// 연결을 직접 끊는 곳(https://support.apple.com/ko-kr/102571)
+  /// 연결을 직접 끊는 곳
+  /// - https://support.apple.com/ko-kr/102571
+  /// - https://developers.kakao.com/docs/latest/ko/kakaologin/utilize (연결된 서비스 관리)
   static const _appleSettings = '설정 > 내 이름 > Apple로 로그인';
+  static const _kakaoSettings =
+      '카카오톡 더보기 > 설정 > 카카오계정 > 계정 이용 > 연결된 서비스 관리';
+
+  /// 계정을 지운 뒤의 안내. 서버가 끊었다고 알린 연결만 끊은 것으로 본다.
+  static String _doneText(Set<String> providers, DeleteResult result) {
+    const done = '인포워시에 저장된 계정 정보를 삭제했습니다.';
+    final left = providers.difference(result.unlinked);
+    String names(Set<String> which) => [
+          if (which.contains('kakao')) '카카오',
+          if (which.contains('apple')) 'Apple',
+        ].join('와 ');
+    if (left.isEmpty) {
+      return '인포워시에 저장된 계정 정보를 삭제하고 ${names(providers)} 연결을 끊었습니다.';
+    }
+    // 연결을 끊으면 다른 앱의 로그인이 풀릴 수 있어 끊으라고 하지 않는다.
+    if (result.loginKept) {
+      return '$done 운영팀의 다른 앱에서 쓰고 있어 로그인 계정과 ${names(left)} 연결은 남겼습니다.';
+    }
+    final places = [
+      if (left.contains('kakao')) _kakaoSettings,
+      if (left.contains('apple')) _appleSettings,
+    ].join(', ');
+    return '$done ${names(left)} 연결은 남아 있습니다. $places에서 끊을 수 있습니다.';
+  }
 
   /// Apple 확인을 닫았거나 실패했을 때. Apple 계정을 확인할 수 없는 사람도 계정은 지울 수 있어야 한다.
   Future<bool> _deleteWithoutApple() async {
@@ -58,6 +84,12 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
       ),
     );
     return ok ?? false;
+  }
+
+  /// 로그인 수단을 알 수 없으면 카카오로 본다. Apple 로그인이 생기기 전에는 카카오뿐이었다.
+  static Set<String> _accountProviders(Set<String> providers) {
+    final known = providers.intersection(const {'kakao', 'apple'});
+    return known.isEmpty ? const {'kakao'} : known;
   }
 
   Future<void> _confirmAndDelete() async {
@@ -93,7 +125,8 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
     final favorites = ref.read(favoriteProvider.notifier);
 
     final auth = ref.read(authNotifierProvider.notifier);
-    final usesApple = ref.read(loginProvidersProvider).contains('apple');
+    final providers = _accountProviders(ref.read(loginProvidersProvider));
+    final usesApple = providers.contains('apple');
 
     setState(() => _deleting = true);
     String? appleCode;
@@ -111,10 +144,9 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
       }
       if (!mounted) return;
     }
-    final (:error, :appleRevoked, :loginKept) =
-        await auth.deleteAccount(appleCode: appleCode);
+    final result = await auth.deleteAccount(appleCode: appleCode);
 
-    if (error == null) {
+    if (result.error == null) {
       // 이 기기에만 있는 데이터도 안내한 대로 지운다. 실패해도 계정은 이미 지워졌다.
       // 하나가 실패해도 나머지는 지운다.
       for (final clear in [blocks.clear, favorites.clearAll]) {
@@ -125,17 +157,12 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
         }
       }
       router.go(AppRoutes.home);
-      const done = '인포워시에 저장된 계정 정보를 삭제했습니다.';
+      final text = _doneText(providers, result);
       messenger.showSnackBar(
-        !usesApple || appleRevoked
-            ? const SnackBar(content: Text(done))
-            : SnackBar(
-                // 연결을 끊으면 다른 앱의 로그인이 풀릴 수 있어 끊으라고 하지 않는다.
-                content: Text(loginKept
-                    ? '$done 운영팀의 다른 앱에서 쓰고 있어 로그인 계정과 Apple 연결은 남겼습니다.'
-                    : '$done Apple 연결은 남아 있습니다. $_appleSettings에서 끊을 수 있습니다.'),
-                duration: const Duration(seconds: 10),
-              ),
+        SnackBar(
+          content: Text(text),
+          duration: Duration(seconds: text.length > 50 ? 10 : 4),
+        ),
       );
       return;
     }
@@ -144,7 +171,7 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
     setState(() => _deleting = false);
     messenger.showSnackBar(
       SnackBar(
-        content: Text('계정을 삭제하지 못했습니다. 잠시 후 다시 시도해 주세요. ($error)'),
+        content: Text('계정을 삭제하지 못했습니다. 잠시 후 다시 시도해 주세요. (${result.error})'),
         duration: const Duration(seconds: 6),
       ),
     );
@@ -154,10 +181,12 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
   Widget build(BuildContext context) {
     final nickname = ref.watch(userNicknameProvider).valueOrNull ?? '사용자';
     final theme = Theme.of(context);
-    final providers = ref.watch(loginProvidersProvider);
+    final providers = _accountProviders(ref.watch(loginProvidersProvider));
     final usesApple = providers.contains('apple');
-    final usesKakao = !usesApple || providers.contains('kakao');
-    final account = [if (usesKakao) '카카오', if (usesApple) 'Apple'].join('나 ');
+    final usesKakao = providers.contains('kakao');
+    final names = [if (usesKakao) '카카오', if (usesApple) 'Apple'];
+    final account = names.join('나 ');
+    final link = names.join(', ');
 
     return Scaffold(
       appBar: AppBar(title: const Text('계정 삭제')),
@@ -198,8 +227,9 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
             Text(
               '• 세차장 정보(지도·목록)는 로그인 없이 계속 이용할 수 있습니다.\n'
               '${usesApple && appleLoginAvailable ? '• 삭제하기 전에 Apple 계정을 한 번 더 확인합니다. Apple 연결을 끊는 데만 씁니다.\n' : ''}'
+              '• 인포워시와 $link 연결도 끊습니다. 끊지 못하면 직접 끊는 방법을 알려 드립니다.\n'
               '• 같은 $account 계정으로 운영팀의 다른 앱도 쓰고 있으면 인포워시 자료만 지우고, '
-              '그 앱에서 쓰는 로그인 계정은 남깁니다.\n'
+              '그 앱에서 쓰는 로그인 계정과 연결은 남깁니다.\n'
               '• 같은 $account 계정으로 다시 로그인하면 새 프로필로 시작합니다.',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: AppTheme.textSecondary, height: 1.6),

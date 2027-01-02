@@ -153,11 +153,11 @@ test('삭제가 중간에 실패하면 코드를 쓰지 않는다', async () => 
   assert.equal(sent.length, 0);
 });
 
-test('카카오 사용자는 코드를 보내도 Apple과 이야기하지 않고 응답과 로그도 전과 같다', async () => {
+test('카카오 사용자는 코드를 보내도 Apple과 이야기하지 않는다', async () => {
   s.identities[ME] = [{ provider: 'kakao', id: '1', identity_data: { sub: '1' } }];
   onlyLinkLeft(await call());
   assert.equal(sent.length, 0);
-  assert.deepEqual(s.logs, [`delete-account 완료 uid=${ME} photos=0 account=deleted`]);
+  assert.deepEqual(s.logs, [`delete-account 완료 uid=${ME} photos=0 account=deleted kakao=no_key`]);
 });
 
 test('로그에 코드, 토큰, Apple 식별 값, 키를 남기지 않는다', async () => {
