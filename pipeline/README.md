@@ -71,6 +71,11 @@ python -m unittest discover -s pipeline/tests -t .    # PG_DSN 이 있으면 SQL
 4. ② `prep-dedupe` 의 `dedupe.sql` (high 만 실행문, review 는 주석 — 검토 후)
 5. diff PR 승인(머지) → apply
 
+## 카카오에서 온 행
+카카오 장소 자료는 더 받지 않고, 남은 행은 앱에서 숨긴다. 숨긴 행이 다시 보이지 않게 하는 장치다(운영 적용은 오너 승인 후).
+
+1. `supabase/migrations/20270103000000_carwash_keep_kakao_hidden.sql`: 롤백은 카카오 행을 건드리지 않고, 병합 취소는 카카오 행을 `HIDDEN` 으로 되돌린다.
+
 ## 중복 병합 되돌리기
 `prep-dedupe --tier1` 의 `apply.sql` 은 병합 직전 상태를 `infowash_backup` 에 복사한다. `car_wash` 는 행 전체, `review`·`favorite`·`report` 는 `id` 와 `car_wash_id` 만이다. 이용자의 글과 계정 식별값은 복사하지 않는다. 계정을 삭제해도 복사본에 남기 때문이다.
 
@@ -98,7 +103,7 @@ python -m unittest discover -s pipeline/tests -t .    # PG_DSN 이 있으면 SQL
          has_toilet = b.has_toilet, has_waiting = b.has_waiting, images = b.images
     from infowash_backup.car_wash_:suffix b, infowash.car_wash_merge_log l
    where l.batch = ':batch' and l.unmerged_at is null and c.id = l.keep_id and b.id = l.keep_id;
-  update infowash.car_wash c set status = b.status, merged_into = b.merged_into, closed_at = b.closed_at,
+  update infowash.car_wash c set status = case when b.source = 'KAKAO' then 'HIDDEN' else b.status end, merged_into = b.merged_into, closed_at = b.closed_at,
          kakao_id = b.kakao_id
     from infowash_backup.car_wash_:suffix b, infowash.car_wash_merge_log l
    where l.batch = ':batch' and l.unmerged_at is null and c.id = l.drop_id and b.id = l.drop_id;

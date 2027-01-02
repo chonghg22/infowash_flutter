@@ -50,6 +50,7 @@ class SqlIntegrationTest(unittest.TestCase):
         psql(file=os.path.join(ROOT, "supabase/migrations/20261201000000_carwash_pipeline.sql"))
         psql(file=os.path.join(ROOT, "supabase/migrations/20261202000000_carwash_merge_fix.sql"))
         psql(file=os.path.join(ROOT, "supabase/migrations/20261226000000_carwash_rollback_guard.sql"))
+        psql(file=os.path.join(ROOT, "supabase/migrations/20270103000000_carwash_keep_kakao_hidden.sql"))
 
     def setUp(self):
         q("truncate infowash.review, infowash.favorite, infowash.report, infowash.car_wash_snapshot, "
@@ -158,7 +159,7 @@ class SqlIntegrationTest(unittest.TestCase):
         back = json.loads(q(f"select infowash.unmerge_car_wash('{d}')"))
         self.assertEqual((back["reviews"], back["favorites"], back["favorites_restored"], back["reports"]), (1, 1, 1, 1))
         self.assertEqual(q(f"select concat_ws('|', status, coalesce(merged_into::text,'-'), kakao_id) "
-                           f"from infowash.car_wash where id='{d}'"), "ACTIVE|-|kk1")
+                           f"from infowash.car_wash where id='{d}'"), "HIDDEN|-|kk1")  # 카카오 행은 숨긴 채로
         self.assertEqual(q(f"select concat_ws('|', coalesce(phone,'-'), has_vacuum, coalesce(kakao_id,'-'), open_hours) "
                            f"from infowash.car_wash where id='{k}'"), "-|f|-|09:00~18:00")
         self.assertEqual(q(f"select count(*) from infowash.favorite where car_wash_id='{d}'"), "2")
@@ -167,7 +168,14 @@ class SqlIntegrationTest(unittest.TestCase):
         self.assertEqual(q(f"select count(*) from infowash.report where car_wash_id='{d}'"), "1")
         with self.assertRaises(subprocess.CalledProcessError):  # 두 번 되돌리기 금지
             q(f"select infowash.unmerge_car_wash('{d}')")
-        self.assertTrue(self.merge(k, d)["merged"])  # 되돌린 뒤 다시 병합 가능
+        self.assertFalse(self.merge(k, d)["merged"])  # 숨긴 행은 병합 대상이 아니다
+
+        # 공공 행은 전처럼 보이는 상태로 돌아오고 다시 병합할 수 있다
+        q(f"update infowash.car_wash set source='PUBLIC', external_id='B', status='ACTIVE' where id='{d}'")
+        self.assertTrue(self.merge(k, d)["merged"])
+        q(f"select infowash.unmerge_car_wash('{d}')")
+        self.assertEqual(q(f"select status from infowash.car_wash where id='{d}'"), "ACTIVE")
+        self.assertTrue(self.merge(k, d)["merged"])
 
     def test_merge_refuses_non_active(self):
         k, d = "00000000-0000-0000-0000-0000000000b1", "00000000-0000-0000-0000-0000000000b2"
@@ -229,6 +237,25 @@ class SqlIntegrationTest(unittest.TestCase):
         q("select infowash.rollback_car_wash_release('2027-01')")
         self.assertEqual(q("select status from infowash.data_release where id='2027-01'"), "ROLLED_BACK")
 
+    def test_rollback_keeps_kakao_rows_hidden(self):
+        """반영 → 카카오 행 정리(숨김·병합) → 롤백: 공공 행만 돌아오고 카카오 행은 그대로다. 병합 대상인 새 행은 지우지 않는다."""
+        pub, hid, mer = (f"00000000-0000-0000-0000-0000000000c{i}" for i in (1, 2, 3))
+        frows, fitems = filler()
+        self.seed([dict(id=pub, name="가셀프", address="지번 A", road_address="도로명 A", lat=37.5, lng=127.0, external_id="A")] + frows)
+        q(f"insert into infowash.car_wash (id,name,address,lat,lng,source) values ('{hid}','나','x',37.7,127,'KAKAO'), "
+          f"('{mer}','다','x',37.8,127,'KAKAO')")
+        self.apply([src("A", "가셀프", 37.5, 127.0, CRWSH_TELNO="0212345678"), src("N", "새셀프", 37.9, 127.0),
+                    src("M", "헌셀프", 37.95, 127.0)] + fitems, "2027-01")
+        new = q("select id from infowash.car_wash where external_id='N'")
+        q(f"update infowash.car_wash set status='HIDDEN' where id='{hid}'")
+        q(f"update infowash.car_wash set status='MERGED', merged_into='{new}' where id='{mer}'")
+        out = json.loads(q("select infowash.rollback_car_wash_release('2027-01')"))
+        self.assertEqual((out["deleted"], out["hidden"]), (1, 1))
+        self.assertEqual(q(f"select coalesce(phone, '-') from infowash.car_wash where id='{pub}'"), "-")
+        self.assertEqual(q(f"select string_agg(status, ',' order by id) from infowash.car_wash where id in ('{hid}','{mer}')"),
+                         "HIDDEN,MERGED")
+        self.assertEqual(q(f"select status from infowash.car_wash where id='{new}'"), "HIDDEN")
+
     def test_january_flow_keeps_values_and_twins(self):
         """이전 누락 기록이 있는 상태에서 반영: 빈 원본 값은 안 지우고, 이미 새 행이 있는 옛 행은 닫지 않는다."""
         ids = [f"00000000-0000-0000-0000-0000000000f{i}" for i in range(1, 5)]
@@ -271,7 +298,7 @@ class SqlIntegrationTest(unittest.TestCase):
             f.write(dedupe_rollback_sql(batch="it"))
         psql(file=path)
         self.assertEqual(q("select string_agg(status || coalesce(kakao_id, '-'), ',' order by id) from infowash.car_wash"),
-                         "ACTIVE-,ACTIVEk1,ACTIVE-,ACTIVE-")
+                         "ACTIVE-,HIDDENk1,ACTIVE-,ACTIVE-")  # 카카오 행은 숨긴 채 되돌린다
         self.assertEqual(q(f"select count(*) from infowash.review where car_wash_id='{ids[1]}'"), "1")
 
         # 대상 중 하나라도 ACTIVE 가 아니면 아무것도 안 바뀜
@@ -327,7 +354,7 @@ class SqlIntegrationTest(unittest.TestCase):
         self.assertEqual([r["car_wash_id"] for r in after[0] if r["id"] == new], [keep])
         self.assertEqual(after[1], before[1])
         self.assertEqual(after[2], [f for f in before[2] if f["user_id"] != gone])
-        self.assertEqual(after[3], before[3])
+        self.assertEqual(after[3], [{**c, "status": "HIDDEN"} if c["id"] == drop else c for c in before[3]])  # 카카오 행
         self.assertEqual(q("select count(*) from infowash.car_wash_merge_log where unmerged_at is null"), "0")
 
     def test_status_constraint(self):
