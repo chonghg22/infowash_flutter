@@ -72,9 +72,10 @@ python -m unittest discover -s pipeline/tests -t .    # PG_DSN 이 있으면 SQL
 5. diff PR 승인(머지) → apply
 
 ## 카카오에서 온 행
-카카오 장소 자료는 더 받지 않고, 남은 행은 앱에서 숨긴다. 숨긴 행이 다시 보이지 않게 하는 장치다(운영 적용은 오너 승인 후).
+카카오 장소 자료는 더 받지 않고, 남은 행은 앱에서 숨긴다. 숨긴 행이 다시 보이지 않게 하는 장치는 둘이다(운영 적용은 오너 승인 후).
 
 1. `supabase/migrations/20270103000000_carwash_keep_kakao_hidden.sql`: 롤백은 카카오 행을 건드리지 않고, 병합 취소는 카카오 행을 `HIDDEN` 으로 되돌린다.
+2. `supabase/manual/carwash_no_visible_kakao.sql`: 보이는 카카오 행을 DB 가 거절한다. 카카오 행 정리가 끝난 뒤에만 적용할 수 있다. 적용 순서는 파일 머리에 있다.
 
 ## 중복 병합 되돌리기
 `prep-dedupe --tier1` 의 `apply.sql` 은 병합 직전 상태를 `infowash_backup` 에 복사한다. `car_wash` 는 행 전체, `review`·`favorite`·`report` 는 `id` 와 `car_wash_id` 만이다. 이용자의 글과 계정 식별값은 복사하지 않는다. 계정을 삭제해도 복사본에 남기 때문이다.

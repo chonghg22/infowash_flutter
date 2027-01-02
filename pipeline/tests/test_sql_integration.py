@@ -256,6 +256,24 @@ class SqlIntegrationTest(unittest.TestCase):
                          "HIDDEN,MERGED")
         self.assertEqual(q(f"select status from infowash.car_wash where id='{new}'"), "HIDDEN")
 
+    def test_no_visible_kakao_constraint(self):
+        path = os.path.join(ROOT, "supabase/manual/carwash_no_visible_kakao.sql")
+        ins = "insert into infowash.car_wash (name,address,lat,lng,source,status) values ('x','x',37,127,'%s',%s)"
+        q(ins % ("KAKAO", "'ACTIVE'"))
+        with self.assertRaises(subprocess.CalledProcessError) as cm:  # 보이는 카카오 행이 있으면 적용되지 않는다
+            psql(file=path)
+        self.assertIn("정리 SQL", cm.exception.stderr)
+        q("update infowash.car_wash set status='HIDDEN'")
+        psql(file=path)
+        try:
+            for bad in (ins % ("KAKAO", "'ACTIVE'"), ins % ("KAKAO", "null"), "update infowash.car_wash set status='ACTIVE'"):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    q(bad)
+            for ok in (("KAKAO", "'MERGED'"), ("PUBLIC", "'ACTIVE'"), ("SBIZ", "'ACTIVE'"), ("USER", "'ACTIVE'")):
+                q(ins % ok)
+        finally:
+            q("alter table infowash.car_wash drop constraint car_wash_no_visible_kakao")
+
     def test_january_flow_keeps_values_and_twins(self):
         """이전 누락 기록이 있는 상태에서 반영: 빈 원본 값은 안 지우고, 이미 새 행이 있는 옛 행은 닫지 않는다."""
         ids = [f"00000000-0000-0000-0000-0000000000f{i}" for i in range(1, 5)]
