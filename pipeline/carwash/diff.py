@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from .normalize import (
     REASON_GAS_STATION,
+    REASON_NOT_SELF,
     RENAMED_SIGUNGU,
     SYNC_FIELDS,
     Normalized,
@@ -42,6 +43,9 @@ CAT_ENRICH = "보강"  # 비어 있던 메타 필드만 채움(car_wash_type 등
 PROTECTED_ALWAYS = frozenset(
     {"has_vacuum", "has_air_gun", "has_mat_wash", "has_toilet", "has_waiting", "bay_count", "price_info", "images"}
 )
+# locked_fields 에 넣는 표시. 원본의 유형·상호로는 셀프세차장인지 알 수 없지만 사람이 확인을 마친 행이라는 뜻이다.
+# '셀프 아님' 보류를 내지 않고 다른 행처럼 갱신한다. 주유소 부속 규칙과 누락·폐업 판정은 그대로 적용한다.
+SELF_CONFIRMED = "self_wash"
 # 비어 있던 값을 채우는 것만으로는 '변경'으로 세지 않는 필드
 ENRICH_ONLY_FIELDS = frozenset({"car_wash_type"})
 
@@ -241,8 +245,11 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
     stats["existing_other"] = len(other_rows)
     stats["existing_merged"] = len(merged_rows)
 
-    src_by_ext = {r["external_id"]: r for r in norm.records}
     row_by_ext = {r["external_id"]: r for r in public_rows if r.get("external_id")}
+    src_by_ext = {r["external_id"]: r for r in norm.records}
+    # 확인을 마친 행의 원본은 셀프 필터에 걸려도 셀프세차장 원본으로 본다
+    src_by_ext.update({r["external_id"]: r for r in norm.excluded_records
+                       if _self_confirmed(row_by_ext.get(r["external_id"]), r)})
 
     matched: list[tuple[dict, dict, str]] = []  # (row, rec, how)
     for ext, row in row_by_ext.items():
@@ -273,11 +280,12 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
     owner_by_ext = {r["external_id"]: r["id"] for r in existing if r.get("external_id")}
     grid = _Grid()
     by_road, by_name = defaultdict(list), defaultdict(list)
-    for rec in rest_src + norm.excluded_records:  # 제외 규칙에 걸린 원본도 후보(같은 곳이면 '제외 규칙'으로 판정)
+    excluded_records = [r for r in norm.excluded_records if r["external_id"] not in matched_ext]
+    for rec in rest_src + excluded_records:  # 제외 규칙에 걸린 원본도 후보(같은 곳이면 '제외 규칙'으로 판정)
         grid.add(rec["lat"], rec["lng"], rec)
     # 좌표 없는 원본은 도로명·지번·전화·상호로만 견준다
     by_lot, by_phone = defaultdict(list), defaultdict(list)
-    for rec in rest_src + norm.excluded_records + norm.no_coord_records:
+    for rec in rest_src + excluded_records + norm.no_coord_records:
         by_road[road_key(rec.get("road_address"))].append(rec)
         by_lot[lot_key(rec.get("address"))].append(rec)
         by_phone[rec.get("phone")].append(rec)
@@ -353,7 +361,7 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
             stats["gone_duplicate"] += 1
             add_duplicate(row, owner)
             continue
-        if rec.get("exclude_reason"):
+        if rec.get("exclude_reason") and not _self_confirmed(row, rec):
             if _status(row) == "ACTIVE":
                 seen_ids.append(row["id"])
                 fields = {"status": "EXCLUDED"}
@@ -622,6 +630,11 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
 def _sido_from_address(row: dict) -> str | None:
     addr = clean_text(row.get("road_address")) or clean_text(row.get("address")) or ""
     return addr.split(" ")[0] if addr else None
+
+
+def _self_confirmed(row: dict | None, rec: dict) -> bool:
+    return (row is not None and SELF_CONFIRMED in (row.get("locked_fields") or [])
+            and rec.get("exclude_reason") == REASON_NOT_SELF)
 
 
 def _row_label(row: dict) -> str:

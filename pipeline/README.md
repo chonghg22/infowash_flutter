@@ -40,6 +40,9 @@
 - 기존 DB 를 다 읽지 못하면(행 수 불일치·0건) 중단한다. 이미 반영된 release id 로는 비교를 만들지 않는다. 롤백한 release 를 다시 반영할 때도 새 id(예: `2027-01-2`)를 쓴다.
 - 실행 산출물과 PR 은 공개된다. 앱 제보는 종류별 건수만 담고, 미공개 사용자 등록 행은 담지 않는다.
 - 보호 필드: `has_*`, `bay_count`, `price_info`, `images` 는 절대 쓰지 않는다. 행별 `locked_fields` 에 적힌 필드도 덮어쓰지 않는다.
+- 셀프세차장인지 사람이 확인한 행은 `locked_fields` 에 `self_wash` 를 넣는다. 매달 나오던 '셀프 아님' 보류가 나오지 않고 값은 계속 갱신된다. 관리번호가 바뀌어도 이어진다. 주유소 부속 규칙과 누락·폐업 판정은 그대로 적용한다.
+  `update infowash.car_wash set locked_fields = array_append(locked_fields, 'self_wash') where id = '<id>' and not 'self_wash' = any(locked_fields);` (오너 승인 후)
+- `source` 가 `PUBLIC` 이 아닌 행은 누락·폐업으로 세지 않는다. 상가정보에서 온 행(`SBIZ`)은 분기 자료로 따로 확인해야 한다.
 
 ## 명령
 ```sh

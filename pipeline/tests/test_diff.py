@@ -476,6 +476,29 @@ class DiffTest(unittest.TestCase):
         (a,) = by_cat(p)["확인 필요"]
         self.assertEqual(a["op"], "exclude")
 
+    def test_self_confirmed_row_is_not_held(self):
+        def washed(ext, name="가워시", **kw):
+            return src(ext, name, 37.5, 127.0, CWS_TYPE="", LCTN_ROAD_NM_ADDR="중앙로 1", LCTN_LOTNO_ADDR="가동 1", **kw)
+
+        def r(**kw):
+            return row("r1", "A", "가워시", 37.5, 127.0, road_address="중앙로 1", address="가동 1", car_wash_type=None, **kw)
+
+        ok = {"locked_fields": ["self_wash"]}
+        self.assertEqual([a["op"] for a in plan_for([r()], [washed("A")])["actions"]], ["exclude"])  # 표시가 없으면 그대로 보류
+        p = plan_for([r(**ok)], [washed("A")])
+        self.assertEqual(p["actions"], [])
+        self.assertIn("r1", p["seen_car_wash_ids"])
+        # 값이 바뀌면 갱신하고, 관리번호가 바뀌어도 이어진다
+        (a,) = plan_for([r(**ok)], [washed("A", CRWSH_TELNO="0212345678")])["actions"]
+        self.assertEqual((a["op"], a["decision"], a["fields"]), ("update", "apply", {"phone": "02-1234-5678"}))
+        (a,) = plan_for([r(**ok)], [washed("B")])["actions"]
+        self.assertEqual((a["op"], a["decision"], a["fields"]), ("update", "apply", {"external_id": "B"}))
+        # 주유소 부속이 되거나 원본에서 사라지면 평소처럼 다룬다
+        (a,) = plan_for([r(**ok)], [washed("A", name="가워시주유소")])["actions"]
+        self.assertEqual((a["op"], a["decision"]), ("exclude", "hold"))
+        (a,) = plan_for([r(source_missing_months=1, **ok)], [])["actions"]
+        self.assertEqual((a["op"], a["decision"]), ("close", "apply"))
+
     def test_new_near_kakao_row_is_review(self):
         kakao = row("k1", None, "가셀프세차장", 37.5, 127.0, source="KAKAO")
         p = plan_for([kakao], [src("A", "가셀프", 37.5001, 127.0)])
