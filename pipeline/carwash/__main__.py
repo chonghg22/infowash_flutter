@@ -58,7 +58,7 @@ def _raw_items(path):
 
 
 def legacy_to_existing(items: list[dict]) -> list[dict]:
-    """적재에 쓰인 수집본을 DB 행 형식으로(import_public_to_supabase.build_row 와 같은 매핑).
+    """적재에 쓰인 수집본을 DB 행 형식으로(2026-03 첫 적재 때 쓴 매핑).
     id 는 'legacy:<MNG_NO>'. external_id 는 백필(①)이 끝난 상태를 가정해 MNG_NO 로 채운다."""
     rows = []
     for it in items:

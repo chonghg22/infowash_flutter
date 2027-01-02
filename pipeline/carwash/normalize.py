@@ -1,6 +1,6 @@
 """[2 정리] 원본 레코드 → 정규화 레코드.
 
-진단 보고서 4-3 의 기존 규칙(scripts/collect_public_api.py, import_public_to_supabase.py)을 그대로 재현하고
+진단 보고서 4-3 의 기존 규칙(scripts/collect_public_api.py 와 2026-03 첫 적재 스크립트)을 그대로 재현하고
 공백·전화·운영시간 형식을 정규화한다. 개인정보 컬럼(대표자명 RPRSV_NM)은 여기서 버린다.
 """
 from __future__ import annotations

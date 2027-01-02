@@ -67,8 +67,6 @@ supabase/
 `scripts/.env.example`을 참고하여 `scripts/.env` 파일을 생성합니다:
 
 ```env
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SERVICE_KEY=your-service-key
 PUBLIC_API_KEY=your-public-api-key
 ```
 
