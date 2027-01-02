@@ -65,16 +65,25 @@ void main() {
     expect(c.read(favoriteProvider).value!.map((e) => e.id), ['keep']);
   });
 
-  testWidgets('목록에서 빠진 곳은 안내를 보여 준다', (tester) async {
+  testWidgets('폐업한 곳은 폐업 안내를 보여 준다', (tester) async {
     await start(tester, rows: {'x': carWashRow('x', status: 'CLOSED')});
     await pumpApp(tester, location: '/detail/x', overrides: overrides);
-    expect(find.textContaining('목록에서 제외된 곳'), findsOneWidget);
+    expect(find.textContaining('폐업 등의 이유로 목록에서 제외된 곳'), findsOneWidget);
   });
+
+  for (final status in ['HIDDEN', 'EXCLUDED']) {
+    testWidgets('$status: 영업 중일 수 있는 곳에는 폐업이라고 하지 않는다', (tester) async {
+      await start(tester, rows: {'x': carWashRow('x', status: status)});
+      await pumpApp(tester, location: '/detail/x', overrides: overrides);
+      expect(find.textContaining('지금은 목록에서 보여 드리지 않는 곳'), findsOneWidget);
+      expect(find.textContaining('폐업'), findsNothing);
+    });
+  }
 
   testWidgets('영업 중인 곳에는 제외 안내가 없다', (tester) async {
     await start(tester, rows: {'x': carWashRow('x')});
     await pumpApp(tester, location: '/detail/x', overrides: overrides);
-    expect(find.textContaining('목록에서 제외된 곳'), findsNothing);
+    expect(find.textContaining('목록에서'), findsNothing);
   });
 
   testWidgets('리뷰 날짜는 기기 시간대 기준이다', (tester) async {

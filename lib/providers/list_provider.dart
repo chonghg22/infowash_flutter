@@ -128,10 +128,14 @@ final filteredCarWashListProvider =
         .toList();
     if (words.isNotEmpty) {
       result = result.where((c) {
-        final text = '${c.name} ${c.address} ${c.roadAddress ?? ''}'
+        final full = '${c.name} ${c.address} ${c.roadAddress ?? ''}'
             .toLowerCase();
+        // 통합 이름에는 '전남'과 '광주'가 다 들어 있다. 그대로 찾으면 '광주'에
+        // 순천이, '전남'에 광주 북구가 나온다. 이 둘은 아래의 지역으로 찾는다.
+        final text = full.replaceAll(mergedJeonnamGwangju, '');
         return words.every((w) =>
             text.contains(w.text) ||
+            (w.text.startsWith('전남광주') && full.contains(w.text)) ||
             // '충북' ↔ '충청북도'처럼 표기가 다른 지역명
             (w.city != null && _extractCity(c) == w.city));
       }).toList();

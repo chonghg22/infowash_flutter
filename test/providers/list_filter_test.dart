@@ -41,4 +41,56 @@ void main() {
     expect(await search('강남 셀프'), ['gn']);
     expect(await search('강남 워시존'), isEmpty);
   });
+
+  group('전남광주통합특별시', () {
+    Future<ProviderContainer> open() async {
+      const merged = '전남광주통합특별시';
+      final c = ProviderContainer(overrides: [
+        allCarWashListProvider.overrideWith((ref) async => [
+              for (final (id, road) in [
+                ('gj', '$merged 북구 시험로 1'),
+                ('sc', '$merged 순천시 시험로 1'),
+                ('old', '광주 서구 시험로 1'),
+                ('dg', '대구광역시 북구 시험로 1'),
+              ])
+                CarWash.fromJson(carWashRow(id,
+                    name: '워시 $id', address: road, roadAddress: road)),
+            ]),
+      ]);
+      addTearDown(c.dispose);
+      c.listen(filteredCarWashListProvider, (_, __) {});
+      await FakeBackend.idle();
+      return c;
+    }
+
+    Set<String> ids(ProviderContainer c, ListFilterState filter) {
+      c.read(listFilterStateProvider.notifier).state = filter;
+      return {
+        for (final e in c.read(filteredCarWashListProvider).value!) e.id,
+      };
+    }
+
+    test('광주와 전남을 고르면 각각의 곳만 나온다', () async {
+      final c = await open();
+      expect(ids(c, const ListFilterState(selectedCity: '광주')), {'gj', 'old'});
+      expect(ids(c, const ListFilterState(selectedCity: '전남')), {'sc'});
+      expect(c.read(districtListProvider('광주')), ['북구', '서구']);
+      expect(c.read(districtListProvider('전남')), ['순천시']);
+      expect(
+        ids(c,
+            const ListFilterState(selectedCity: '대구', selectedDistrict: '북구')),
+        {'dg'},
+      );
+    });
+
+    test('검색도 통합 이름에 든 글자가 아니라 지역으로 찾는다', () async {
+      final c = await open();
+      Set<String> find(String q) => ids(c, ListFilterState(searchQuery: q));
+      expect(find('광주'), {'gj', 'old'});
+      expect(find('전남'), {'sc'});
+      expect(find('광주 북구'), {'gj'});
+      expect(find('순천'), {'sc'});
+      expect(find('전남광주통합특별시'), {'gj', 'sc'});
+    });
+  });
 }
