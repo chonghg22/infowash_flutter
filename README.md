@@ -116,7 +116,7 @@ flutter build ios --simulator --debug --dart-define-from-file=.env
 - 키는 모두 위의 `.env`에서 읽습니다. `ios/` 안에는 키를 쓰지 않습니다.
 - 카카오 로그인은 앱 안의 인증 창(`ios/Runner/WebLogin.swift`)에서 하고 `io.supabase.infowash://login-callback`으로 돌아옵니다. 이 주소는 인증 창에만 넘기고 `Info.plist`에는 등록하지 않습니다.
 - Apple 로그인은 `ios/Runner/AppleLogin.swift`가 기본 인증 창을 띄우고, 받은 값을 Supabase에 넘깁니다. 이름과 이메일은 요청하지 않습니다. 시뮬레이터 빌드는 서명 없이 되지만, 실제 로그인은 App ID와 Supabase의 Apple 설정이 있어야 됩니다.
-- Apple 계정을 지울 때 연결을 끊으려면 `delete-account` 함수에 `INFOWASH_APPLE_TEAM_ID`, `INFOWASH_APPLE_KEY_ID`, `INFOWASH_APPLE_PRIVATE_KEY`를 비밀값으로 넣습니다. 없으면 계정만 지웁니다.
+- Apple 계정을 지울 때 연결을 끊으려면 `delete-account` 함수에 `INFOWASH_APPLE_TEAM_ID`, `INFOWASH_APPLE_KEY_ID`, `INFOWASH_APPLE_PRIVATE_KEY`를 비밀값으로 넣습니다. 없으면 계정만 지웁니다. 카카오 연결은 `INFOWASH_KAKAO_ADMIN_KEY`(연결 해제만 할 수 있게 만든 어드민 키)가 있을 때 끊습니다.
 - 실제 기기 설치와 App Store 업로드에는 Xcode에서 서명 팀을 골라야 합니다.
 
 ### 3. 코드 생성

@@ -12,7 +12,6 @@ void main() {
   const path = '/functions/v1/delete-account';
   final linkLeft = find.textContaining('Apple 연결은 남아 있습니다');
   final kept = find.textContaining('로그인 계정과 Apple 연결은 남겼습니다');
-  final deleted = find.textContaining('인포워시에 저장된 계정 정보를 삭제했습니다.');
 
   Future<FakeBackend> open(WidgetTester tester, List<String> providers) async {
     tester.view.physicalSize = const Size(400 * 3, 1000 * 3);
@@ -44,13 +43,13 @@ void main() {
     backend.json(path, {'ok': true, 'apple_revoked': true});
     expect(find.textContaining('같은 Apple 계정으로'), findsOneWidget);
     expect(find.textContaining('카카오'), findsNothing);
+    expect(find.textContaining('인포워시와 Apple 연결도 끊습니다'), findsOneWidget);
     expect(find.textContaining('앱 없이 삭제'), findsNothing);
     await delete(tester);
 
     expect(apple.calls, [isEmpty]);
     expect(backend.to(path).single.body, '{"apple_code":"fresh"}');
-    expect(deleted, findsOneWidget);
-    expect(linkLeft, findsNothing);
+    expect(find.text('인포워시에 저장된 계정 정보를 삭제하고 Apple 연결을 끊었습니다.'), findsOneWidget);
     expect(Supabase.instance.client.auth.currentUser, isNull);
   }, variant: ios);
 
@@ -104,17 +103,63 @@ void main() {
   testWidgets('카카오 사용자는 Apple 확인 없이 전과 같이 본문 없는 요청을 보낸다', (tester) async {
     final apple = FakeApple(() async => {'code': 'x'});
     final backend = await open(tester, ['kakao']);
-    backend.json(path, {'ok': true, 'login_kept': true});
+    backend.json(path, {'ok': true, 'kakao_unlinked': true});
     expect(find.textContaining('같은 카카오 계정으로'), findsOneWidget);
     expect(find.textContaining('Apple'), findsNothing);
     expect(find.textContaining('앱 없이 삭제'), findsOneWidget);
     await delete(tester);
     expect(apple.calls, isEmpty);
     expect(backend.to(path).single.body, isEmpty);
-    expect(find.text('인포워시에 저장된 계정 정보를 삭제했습니다.'), findsOneWidget);
+    expect(find.text('인포워시에 저장된 계정 정보를 삭제하고 카카오 연결을 끊었습니다.'), findsOneWidget);
   },
       variant: const TargetPlatformVariant(
           {TargetPlatform.iOS, TargetPlatform.android}));
+
+  group('카카오 연결이', () {
+    const where = '카카오톡 더보기 > 설정 > 카카오계정 > 계정 이용 > 연결된 서비스 관리에서 끊을 수 있습니다';
+    for (final (name, answer, expected) in [
+      (
+        '끊겼다는 답이 없으면 남았다고 하고 끊는 곳을 알린다',
+        {'ok': true},
+        '인포워시에 저장된 계정 정보를 삭제했습니다. 카카오 연결은 남아 있습니다. $where.',
+      ),
+      (
+        '다른 앱 때문에 남았으면 끊으라고 하지 않는다',
+        {'ok': true, 'login_kept': true},
+        '인포워시에 저장된 계정 정보를 삭제했습니다. '
+            '운영팀의 다른 앱에서 쓰고 있어 로그인 계정과 카카오 연결은 남겼습니다.',
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        final backend = await open(tester, ['kakao']);
+        backend.json(path, answer);
+        expect(find.textContaining('인포워시와 카카오 연결도 끊습니다'), findsOneWidget);
+        await delete(tester);
+        expect(find.text(expected), findsOneWidget);
+      },
+          variant: const TargetPlatformVariant(
+              {TargetPlatform.iOS, TargetPlatform.android}));
+    }
+  });
+
+  for (final (name, answer, expected) in [
+    (
+      '둘 다 끊음',
+      {'kakao_unlinked': true, 'apple_revoked': true},
+      '삭제하고 카카오와 Apple 연결을 끊었습니다.'
+    ),
+    ('카카오만 남음', {'apple_revoked': true}, '삭제했습니다. 카카오 연결은 남아 있습니다.'),
+    ('Apple만 남음', {'kakao_unlinked': true}, '삭제했습니다. Apple 연결은 남아 있습니다.'),
+    ('둘 다 남음', <String, bool>{}, '삭제했습니다. 카카오와 Apple 연결은 남아 있습니다.'),
+  ]) {
+    testWidgets('두 방법이 이어진 계정: $name', (tester) async {
+      FakeApple(() async => {'code': 'x'});
+      final backend = await open(tester, ['kakao', 'apple']);
+      backend.json(path, {'ok': true, ...answer});
+      await delete(tester);
+      expect(find.textContaining(expected), findsOneWidget);
+    }, variant: ios);
+  }
 
   testWidgets('두 방법이 이어진 계정은 둘 다 적고 Apple 연결도 끊는다', (tester) async {
     final apple = FakeApple(() async => {'code': 'x'});

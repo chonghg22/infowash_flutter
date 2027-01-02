@@ -61,7 +61,8 @@ void main() {
       }
       expect(prefs.getStringList('favorite_car_washes') ?? [], isEmpty);
       expect(c.read(favoriteProvider).valueOrNull ?? [], isEmpty);
-      expect(find.text('인포워시에 저장된 계정 정보를 삭제했습니다.'), findsOneWidget);
+      expect(find.textContaining('인포워시에 저장된 계정 정보를 삭제했습니다.'),
+          findsOneWidget);
     });
   }
 }
