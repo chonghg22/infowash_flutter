@@ -1,6 +1,9 @@
 -- 롤백과 병합 취소가 숨긴 카카오 행을 다시 보이게 하지 않도록 막는다.
 -- 20261226000000_carwash_rollback_guard.sql(병합 뒤 롤백 금지)의 내용을 포함한다. 그 파일을 적용하지 않았어도 이것만 적용하면 된다.
--- 1) rollback_car_wash_release: 카카오 행은 복원하지 않고, 병합 대상인 행은 지우지 않고 숨긴다.
+-- 1) rollback_car_wash_release
+--    - 카카오 행은 복원하지 않고, 병합 대상인 행은 지우지 않고 숨긴다.
+--    - 공공 행에 병합으로 들어갔던 카카오 전화·도로명은 지운 뒤 다시 넣지 않는다.
+--    - locked_fields 에 적힌 칸은 되돌리지 않는다.
 -- 2) unmerge_car_wash: 카카오 행은 ACTIVE 대신 HIDDEN 으로 되돌린다.
 -- 데이터는 바꾸지 않는다. 운영 적용은 오너 승인 후.
 
@@ -45,25 +48,48 @@ begin
   get diagnostics v_closed = row_count;
 
   -- 파이프라인이 다루는 컬럼만 스냅숏 값으로 복원(그 뒤 앱에서 생긴 리뷰 등은 보존)
-  with restored as (
+  with snap as (
+    select c.id, s.row,
+      -- locked_fields 에 적힌 칸은 월간 반영이 바꾸지 않으므로 되돌리지도 않는다(그 뒤 사람이 고친 값을 지킨다)
+      case when 'name' = any(c.locked_fields) then c.name else s.row ->> 'name' end as name,
+      case when 'road_address' = any(c.locked_fields) then c.road_address when k.road then
+        case when c.road_address = s.row ->> 'road_address' then c.road_address end
+        else s.row ->> 'road_address' end as road_address,
+      case when 'address' = any(c.locked_fields) then c.address else s.row ->> 'address' end as address,
+      case when 'lat' = any(c.locked_fields) then c.lat else (s.row ->> 'lat')::float8 end as lat,
+      case when 'lng' = any(c.locked_fields) then c.lng else (s.row ->> 'lng')::float8 end as lng,
+      case when 'phone' = any(c.locked_fields) then c.phone when k.phone then
+        case when c.phone = s.row ->> 'phone' then c.phone end
+        else s.row ->> 'phone' end as phone,
+      case when 'open_hours' = any(c.locked_fields) then c.open_hours else s.row ->> 'open_hours' end as open_hours,
+      case when 'car_wash_type' = any(c.locked_fields) then c.car_wash_type else s.row ->> 'car_wash_type' end as car_wash_type
+    from infowash.car_wash c
+    join infowash.car_wash_snapshot s on s.release_id = p_release_id and s.car_wash_id = c.id
+    -- 스냅숏의 전화·도로명이 중복 병합 때 카카오 행에서 채운 값인지. 지금 값이 그와 다르면(지웠거나 바뀌었으면) 빈칸으로 둔다
+    cross join lateral (
+      select coalesce(bool_or(coalesce(l.keep_before ->> 'phone', '') = '' and l.drop_before ->> 'phone' = s.row ->> 'phone'), false) as phone,
+             coalesce(bool_or(coalesce(l.keep_before ->> 'road_address', '') = ''
+                              and l.drop_before ->> 'road_address' = s.row ->> 'road_address'), false) as road
+      from infowash.car_wash_merge_log l
+      where l.keep_id = c.id and l.drop_before ->> 'source' = 'KAKAO'
+    ) k
+    -- 월간 반영은 카카오 행을 바꾸지 않는다. 스냅숏 값으로 되돌리면 숨긴 행이 다시 보이므로 건드리지 않는다.
+    where c.source is distinct from 'KAKAO'
+  ), restored as (
     update infowash.car_wash c set
-      name = s.row ->> 'name', road_address = s.row ->> 'road_address', address = s.row ->> 'address',
-      lat = (s.row ->> 'lat')::float8, lng = (s.row ->> 'lng')::float8, phone = s.row ->> 'phone',
-      open_hours = s.row ->> 'open_hours', car_wash_type = s.row ->> 'car_wash_type',
+      name = s.name, road_address = s.road_address, address = s.address, lat = s.lat, lng = s.lng, phone = s.phone,
+      open_hours = s.open_hours, car_wash_type = s.car_wash_type,
       external_id = s.row ->> 'external_id', status = s.row ->> 'status',
       closed_at = nullif(s.row ->> 'closed_at', '')::timestamptz,
       source_missing_months = coalesce((s.row ->> 'source_missing_months')::int, 0),
       source_last_seen = nullif(s.row ->> 'source_last_seen', '')::date,
       updated_at = now()
-    from infowash.car_wash_snapshot s
-    where s.release_id = p_release_id and s.car_wash_id = c.id
-      -- 월간 반영은 카카오 행을 바꾸지 않는다. 스냅숏 값으로 되돌리면 숨긴 행이 다시 보이므로 건드리지 않는다.
-      and c.source is distinct from 'KAKAO'
+    from snap s
+    where s.id = c.id
       and (c.name, c.road_address, c.address, c.lat, c.lng, c.phone, c.open_hours, c.car_wash_type, c.external_id,
            c.status, c.source_missing_months)
           is distinct from
-          (s.row ->> 'name', s.row ->> 'road_address', s.row ->> 'address', (s.row ->> 'lat')::float8,
-           (s.row ->> 'lng')::float8, s.row ->> 'phone', s.row ->> 'open_hours', s.row ->> 'car_wash_type',
+          (s.name, s.road_address, s.address, s.lat, s.lng, s.phone, s.open_hours, s.car_wash_type,
            s.row ->> 'external_id', s.row ->> 'status', coalesce((s.row ->> 'source_missing_months')::int, 0))
     returning c.id
   )

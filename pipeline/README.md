@@ -74,7 +74,7 @@ python -m unittest discover -s pipeline/tests -t .    # PG_DSN 이 있으면 SQL
 ## 카카오에서 온 행
 카카오 장소 자료는 더 받지 않고, 남은 행은 앱에서 숨긴다. 숨긴 행이 다시 보이지 않게 하는 장치는 둘이다(운영 적용은 오너 승인 후).
 
-1. `supabase/migrations/20270103000000_carwash_keep_kakao_hidden.sql`: 롤백은 카카오 행을 건드리지 않고, 병합 취소는 카카오 행을 `HIDDEN` 으로 되돌린다.
+1. `supabase/migrations/20270103000000_carwash_keep_kakao_hidden.sql`: 롤백은 카카오 행을 건드리지 않고, 공공 행에서 지운 카카오 전화·도로명도 다시 넣지 않는다. 병합 취소는 카카오 행을 `HIDDEN` 으로 되돌린다. 롤백은 `locked_fields` 에 적힌 칸도 되돌리지 않는다.
 2. `supabase/manual/carwash_no_visible_kakao.sql`: 보이는 카카오 행을 DB 가 거절한다. 카카오 행 정리가 끝난 뒤에만 적용할 수 있다. 적용 순서는 파일 머리에 있다.
 
 ## 중복 병합 되돌리기

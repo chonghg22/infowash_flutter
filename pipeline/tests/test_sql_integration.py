@@ -256,6 +256,32 @@ class SqlIntegrationTest(unittest.TestCase):
                          "HIDDEN,MERGED")
         self.assertEqual(q(f"select status from infowash.car_wash where id='{new}'"), "HIDDEN")
 
+    def test_rollback_does_not_restore_kakao_values_or_locked_fields(self):
+        """병합으로 들어간 카카오 전화·도로명을 지우거나 좌표를 고쳐 잠근 뒤 롤백해도 옛 값이 돌아오지 않는다."""
+        a, b, c, p = (f"00000000-0000-0000-0000-00000000009{i}" for i in (1, 2, 3, 4))
+        frows, fitems = filler()
+        self.seed([dict(id=i, name=f"{n}셀프", address=f"지번 {e}", road_address=f"도로명 {e}", lat=lat, lng=127.0, external_id=e)
+                   for i, n, e, lat in ((a, "가", "A", 37.5), (b, "나", "B", 37.6), (c, "다", "C", 37.7), (p, "라", "P", 37.8))] + frows)
+        q(f"update infowash.car_wash set phone='02-1-1', road_address=case when id='{a}' then '카카오길 1' else road_address end "
+          f"where id in ('{a}','{b}'); update infowash.car_wash set phone='02-9-9' where id='{p}'")
+        # a, b 의 전화와 a 의 도로명은 예전 병합 때 카카오에서 채운 값. c 는 PUBLIC 에서, p 는 원래 있던 값
+        for keep, source, before in ((a, "KAKAO", "{}"), (b, "KAKAO", "{}"), (p, "KAKAO", '{"phone": "02-9-9"}'), (c, "PUBLIC", "{}")):
+            q("insert into infowash.car_wash_merge_log (keep_id, drop_id, keep_before, drop_before, merged_at) values "
+              f"('{keep}', gen_random_uuid(), '{before}', '{{\"source\": \"{source}\", \"phone\": \"02-1-1\", "
+              f"\"road_address\": \"카카오길 1\"}}', now() - interval '30 days')")
+        q(f"update infowash.car_wash set phone='02-1-1' where id='{c}'")
+        self.apply([src(e, f"{n}셀프", lat, 127.0, LCTN_ROAD_NM_ADDR="" if e == "A" else "도로명 " + e)
+                    for n, e, lat in (("가", "A", 37.5), ("나", "B", 37.6), ("다", "C", 37.7), ("라", "P", 37.8))] + fitems, "2027-01")
+        q(f"update infowash.car_wash set phone=null, road_address=null where id='{a}'")  # 카카오 값 지우기
+        q(f"update infowash.car_wash set phone=null where id in ('{c}','{p}')")
+        q(f"update infowash.car_wash set lat=35.1, lng=129.1, locked_fields='{{lat,lng}}' where id='{b}'")
+        q("select infowash.rollback_car_wash_release('2027-01')")
+        get = "select concat_ws('|', coalesce(phone,'-'), coalesce(road_address,'-'), lat, lng) from infowash.car_wash where id='%s'"
+        self.assertEqual(q(get % a), "-|-|37.5|127")
+        self.assertEqual(q(get % b), "02-1-1|도로명 B|35.1|129.1")  # 지우지 않은 값은 그대로, 잠근 좌표는 지킨다
+        self.assertEqual(q(get % c), "02-1-1|도로명 C|37.7|127")  # 공공 행끼리 병합한 값과 원래 있던 값은 되돌린다
+        self.assertEqual(q(get % p), "02-9-9|도로명 P|37.8|127")
+
     def test_no_visible_kakao_constraint(self):
         path = os.path.join(ROOT, "supabase/manual/carwash_no_visible_kakao.sql")
         ins = "insert into infowash.car_wash (name,address,lat,lng,source,status) values ('x','x',37,127,'%s',%s)"
