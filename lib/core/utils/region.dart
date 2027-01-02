@@ -28,6 +28,20 @@ const Map<String, String> _cityAliases = {
   '제주특별자치도': '제주',
 };
 
+/// 광주와 전남을 합친 이름. 목록에서는 지금처럼 광주와 전남으로 나눠 보여 준다.
+const String mergedJeonnamGwangju = '전남광주통합특별시';
+
+/// 합치기 전 광주광역시의 구. 전남에는 구가 없다.
+const Set<String> _gwangjuDistricts = {'동구', '서구', '남구', '북구', '광산구'};
+
+/// 시·도 없이 적혀 있어도 서울인 것을 아는 구. 다른 시·도에 같은 이름이 있는
+/// 중구와 강서구는 넣지 않는다.
+const Set<String> _seoulOnlyDistricts = {
+  '종로구', '용산구', '성동구', '광진구', '동대문구', '중랑구', '성북구', '강북구', //
+  '도봉구', '노원구', '은평구', '서대문구', '마포구', '양천구', '구로구', '금천구', //
+  '영등포구', '동작구', '관악구', '서초구', '강남구', '송파구', '강동구',
+};
+
 /// 시·도 약칭. 지역을 고르는 화면이 보여 주는 순서와 같다.
 const List<String> cityNames = [
   '서울', '부산', '대구', '인천', '광주', '대전', '울산', '세종', //
@@ -42,7 +56,9 @@ String? normalizeCity(String token) {
 }
 
 /// 세차장의 (시·도 약칭, 시·군·구) — 도로명주소를 먼저 보고,
-/// 시·도로 시작하지 않으면(예: '우치로 ...') 지번주소를 본다.
+/// 시·도를 알 수 없으면(예: '우치로 ...') 지번주소를 본다.
+///
+/// 길이나 동 이름, 여러 시·도에 있는 구 이름만으로는 정하지 않는다.
 ({String? city, String? district}) regionOf(CarWash cw) {
   for (final addr in [cw.roadAddress, cw.address]) {
     if (addr == null) continue;
@@ -52,9 +68,23 @@ String? normalizeCity(String token) {
         .where((p) => p.isNotEmpty)
         .toList();
     if (parts.isEmpty) continue;
-    final city = normalizeCity(parts[0]);
+    final first = parts[0];
+    final second = parts.length >= 2 ? parts[1] : null;
+    if (_seoulOnlyDistricts.contains(first)) {
+      return (city: '서울', district: first);
+    }
+    final city = first == mergedJeonnamGwangju
+        ? _splitJeonnamGwangju(second)
+        : normalizeCity(first);
     if (city == null) continue;
-    return (city: city, district: parts.length >= 2 ? parts[1] : null);
+    return (city: city, district: second);
   }
   return (city: null, district: null);
+}
+
+/// 통합특별시의 시·군·구가 광주인지 전남인지. 모르는 이름이면 null.
+String? _splitJeonnamGwangju(String? district) {
+  if (district == null) return null;
+  if (_gwangjuDistricts.contains(district)) return '광주';
+  return district.endsWith('시') || district.endsWith('군') ? '전남' : null;
 }
