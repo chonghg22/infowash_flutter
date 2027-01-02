@@ -54,12 +54,11 @@ supabase/
 
 ## 데이터 수집
 
-세차장 데이터는 두 가지 소스에서 수집됩니다:
+세차장 데이터는 이용 제한이 없는 공공데이터에서 수집합니다.
 
-- **행정안전부 공공API** — 전국 셀프세차장 공식 데이터
-- **카카오 로컬 API** — 키워드 기반 세차장 검색 (47개 주요 지역)
+- **행정안전부 세차장정보**([data.go.kr 15155084](https://www.data.go.kr/data/15155084/openapi.do)) — 전국 세차장. 매월 비교해 승인받은 변경만 반영합니다([pipeline/README.md](pipeline/README.md)).
 
-수집된 데이터는 Python 스크립트(`scripts/`)를 통해 Supabase에 임포트됩니다.
+카카오 등 지도 서비스의 검색 결과(상호, 주소, 좌표, 전화)는 저장하지 않습니다.
 
 ## 환경 설정
 
@@ -70,7 +69,6 @@ supabase/
 ```env
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_KEY=your-service-key
-KAKAO_REST_API_KEY=your-kakao-key
 PUBLIC_API_KEY=your-public-api-key
 ```
 
