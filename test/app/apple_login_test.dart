@@ -113,6 +113,27 @@ void main() {
     }, variant: ios);
   }
 
+  testWidgets('Apple이 까닭 없이 끝내면 Apple 계정을 확인하라고 알린다', (tester) async {
+    FakeApple(() => throw PlatformException(code: 'unknown'));
+    final backend = await openLogin(tester);
+    await tester.tap(button);
+    await settle(tester, 2);
+    expect(spinner, findsNothing);
+    expect(find.text(error), findsNothing);
+    expect(find.textContaining('Apple 로그인을 마치지 못했어요.'), findsOneWidget);
+    expect(find.textContaining('Apple 계정에 로그인되어 있는지'), findsOneWidget);
+    expect(backend.to('/auth/v1/token'), isEmpty);
+
+    // 카카오로 다시 시도하면 Apple 안내는 사라진다.
+    final m = tester.binding.defaultBinaryMessenger;
+    const web = MethodChannel('com.infowash.app/web_login');
+    m.setMockMethodCallHandler(web, (_) async => null);
+    addTearDown(() => m.setMockMethodCallHandler(web, null));
+    await tester.tap(find.text('카카오 로그인'));
+    await settle(tester, 2);
+    expect(find.textContaining('Apple 로그인을 마치지 못했어요.'), findsNothing);
+  }, variant: ios);
+
   testWidgets('서버가 거절하면 오류를 알리고 로그인하지 않는다', (tester) async {
     FakeApple(granted);
     await openLogin(tester, tokenStatus: 400);

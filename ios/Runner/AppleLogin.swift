@@ -73,12 +73,15 @@ extension AppleLogin: ASAuthorizationControllerDelegate,
   func authorizationController(
     controller: ASAuthorizationController, didCompleteWithError error: Error
   ) {
-    if (error as? ASAuthorizationError)?.code == .canceled {
+    let code = (error as? ASAuthorizationError)?.code
+    if code == .canceled {
       finish(controller, nil)
     } else {
       finish(
         controller,
-        FlutterError(code: "failed", message: error.localizedDescription, details: nil))
+        FlutterError(
+          code: code == .unknown ? "unknown" : "failed",
+          message: error.localizedDescription, details: nil))
     }
   }
 

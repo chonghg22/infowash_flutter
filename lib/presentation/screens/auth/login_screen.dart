@@ -139,11 +139,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
                       // ── 오류 메시지 ───────────────────────────────
                       if (authState is AsyncError)
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 16),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 16),
                           child: Text(
-                            '로그인 중 오류가 발생했습니다.',
-                            style: TextStyle(color: AppTheme.error),
+                            isAppleLoginUnfinished(authState.error)
+                                ? 'Apple 로그인을 마치지 못했어요.\n기기의 설정에서 Apple 계정에 '
+                                    '로그인되어 있는지 확인해 주세요.'
+                                : '로그인 중 오류가 발생했습니다.',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: AppTheme.error),
                           ),
                         ),
 
