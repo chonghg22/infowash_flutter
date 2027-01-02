@@ -478,10 +478,12 @@ class DiffTest(unittest.TestCase):
 
     def test_self_confirmed_row_is_not_held(self):
         def washed(ext, name="가워시", **kw):
-            return src(ext, name, 37.5, 127.0, CWS_TYPE="", LCTN_ROAD_NM_ADDR="중앙로 1", LCTN_LOTNO_ADDR="가동 1", **kw)
+            return src(ext, name, 37.5, 127.0, CWS_TYPE="", LCTN_ROAD_NM_ADDR="서울특별시 중구 중앙로 1",
+                       LCTN_LOTNO_ADDR="서울특별시 중구 가동 1", **kw)
 
         def r(**kw):
-            return row("r1", "A", "가워시", 37.5, 127.0, road_address="중앙로 1", address="가동 1", car_wash_type=None, **kw)
+            return row("r1", "A", "가워시", 37.5, 127.0, road_address="서울특별시 중구 중앙로 1",
+                       address="서울특별시 중구 가동 1", car_wash_type=None, **kw)
 
         ok = {"locked_fields": ["self_wash"]}
         self.assertEqual([a["op"] for a in plan_for([r()], [washed("A")])["actions"]], ["exclude"])  # 표시가 없으면 그대로 보류

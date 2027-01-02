@@ -4,6 +4,7 @@ from pipeline.carwash.collect import parse_csv_bytes
 from pipeline.carwash.normalize import (
     REASON_GAS_STATION,
     REASON_NOT_SELF,
+    fill_region,
     format_open_hours,
     is_self_wash,
     names_similar,
@@ -57,6 +58,25 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual(rec["address"], "중구")  # 지번 없으면 시군구(기존 규칙)
         self.assertNotIn("RPRSV_NM", rec)
         self.assertNotIn("홍길동", repr(rec))
+
+    def test_region_filled_from_source_columns(self):
+        """시도 없이 적힌 주소는 원본의 시도·시군구 칸으로 앞을 채운다. 확실하지 않으면 그대로 둔다."""
+        gj, gs = ("전남광주통합특별시", "북구"), ("경상남도", "고성군")
+        for addr, region, want in [
+            ("가나대로 12(다라동)", gj, "전남광주통합특별시 북구 가나대로 12(다라동)"),
+            ("다라동 12-3, 12-4", gj, "전남광주통합특별시 북구 다라동 12-3, 12-4"),
+            ("고성군 가나면 다라리 1", gs, "경상남도 고성군 가나면 다라리 1"),
+            ("덕양구 가나로 1", ("경기도", "고양시 덕양구"), "경기도 고양시 덕양구 가나로 1"),
+            ("광주광역시 북구 가나대로 12", gj, "광주광역시 북구 가나대로 12"),
+            ("충청북도?영동군?영동읍?가나리 1-2", ("충청북도", "영동군"), "충청북도?영동군?영동읍?가나리 1-2"),
+            ("경기도고양시 덕양구 가나로 3", ("경기도", "고양시"), "경기도고양시 덕양구 가나로 3"),
+            ("북구", gj, "북구"),
+            ("가나대로 12", (None, "북구"), "가나대로 12"),
+            (None, gj, None),
+        ]:
+            self.assertEqual(fill_region(addr, *region), want)
+        rec, _ = normalize_item(item(CTPV_NM="전남광주통합특별시", SGG_NM="북구", LCTN_ROAD_NM_ADDR="가나대로 12", LCTN_LOTNO_ADDR=""))
+        self.assertEqual((rec["road_address"], rec["address"]), ("전남광주통합특별시 북구 가나대로 12", "북구"))
 
     def test_bad_coords_and_no_name(self):
         rec, reason = normalize_item(item(WGS84_LAT=""))
