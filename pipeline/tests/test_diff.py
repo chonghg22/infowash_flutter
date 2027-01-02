@@ -595,8 +595,8 @@ class MergedRowsTest(unittest.TestCase):
 
 class Tier1Test(unittest.TestCase):
     def test_road_key(self):
-        self.assertEqual(road_key("부산광역시 동래구 여고로 129(사직동)"), "여고로 129")
-        self.assertEqual(road_key("부산 동래구 여고로 129"), "여고로 129")
+        self.assertEqual(road_key("부산광역시 동래구 가나로 129(사직동)"), "가나로 129")
+        self.assertEqual(road_key("부산 동래구 가나로 129"), "가나로 129")
         self.assertEqual(road_key("경기 용인시 기흥구 포은대로512번길 26 (보정동)"), "포은대로512번길 26")
         self.assertIsNone(road_key("경기도 화성시 향남읍 화리현리 230-14"))
 
