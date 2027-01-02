@@ -476,11 +476,54 @@ class DiffTest(unittest.TestCase):
         (a,) = by_cat(p)["확인 필요"]
         self.assertEqual(a["op"], "exclude")
 
+    def test_self_confirmed_row_is_not_held(self):
+        def washed(ext, name="가워시", **kw):
+            return src(ext, name, 37.5, 127.0, CWS_TYPE="", LCTN_ROAD_NM_ADDR="서울특별시 중구 중앙로 1",
+                       LCTN_LOTNO_ADDR="서울특별시 중구 가동 1", **kw)
+
+        def r(**kw):
+            return row("r1", "A", "가워시", 37.5, 127.0, road_address="서울특별시 중구 중앙로 1",
+                       address="서울특별시 중구 가동 1", car_wash_type=None, **kw)
+
+        ok = {"locked_fields": ["self_wash"]}
+        self.assertEqual([a["op"] for a in plan_for([r()], [washed("A")])["actions"]], ["exclude"])  # 표시가 없으면 그대로 보류
+        p = plan_for([r(**ok)], [washed("A")])
+        self.assertEqual(p["actions"], [])
+        self.assertIn("r1", p["seen_car_wash_ids"])
+        # 값이 바뀌면 갱신하고, 관리번호가 바뀌어도 이어진다
+        (a,) = plan_for([r(**ok)], [washed("A", CRWSH_TELNO="0212345678")])["actions"]
+        self.assertEqual((a["op"], a["decision"], a["fields"]), ("update", "apply", {"phone": "02-1234-5678"}))
+        (a,) = plan_for([r(**ok)], [washed("B")])["actions"]
+        self.assertEqual((a["op"], a["decision"], a["fields"]), ("update", "apply", {"external_id": "B"}))
+        # 주유소 부속이 되거나 원본에서 사라지면 평소처럼 다룬다
+        (a,) = plan_for([r(**ok)], [washed("A", name="가워시주유소")])["actions"]
+        self.assertEqual((a["op"], a["decision"]), ("exclude", "hold"))
+        (a,) = plan_for([r(source_missing_months=1, **ok)], [])["actions"]
+        self.assertEqual((a["op"], a["decision"]), ("close", "apply"))
+
     def test_new_near_kakao_row_is_review(self):
         kakao = row("k1", None, "가셀프세차장", 37.5, 127.0, source="KAKAO")
         p = plan_for([kakao], [src("A", "가셀프", 37.5001, 127.0)])
         (a,) = by_cat(p)["확인 필요"]
         self.assertEqual((a["op"], a["decision"], a["duplicate_of"]), ("insert", "hold", "k1"))
+        self.assertNotIn("가셀프세차장", a["reason"])  # 사유는 공개 PR 에 실린다
+        self.assertIn("KAKAO 행", a["reason"])
+        p = plan_for([{**kakao, "source": "SBIZ"}], [src("A", "가셀프", 37.5001, 127.0)])
+        self.assertIn("SBIZ '가셀프세차장'", by_cat(p)["확인 필요"][0]["reason"])
+
+    def test_hidden_kakao_row_does_not_block_new(self):
+        for status in ("HIDDEN", "MERGED"):
+            kakao = row("k1", None, "가셀프세차장", 37.5, 127.0, source="KAKAO", status=status)
+            p = plan_for([kakao], [src("A", "가셀프", 37.5001, 127.0)])
+            (a,) = p["actions"]
+            self.assertEqual((a["category"], a["op"], a["decision"]), ("신규", "insert", "apply"))
+
+    def test_other_source_is_never_closed(self):
+        """상가정보 등 행안부 원본이 아닌 행은 원본에 없어도 누락·폐업으로 세지 않는다."""
+        other = row("s1", "SBIZ:1", "가셀프", 37.5, 127.0, source="SBIZ", source_missing_months=5)
+        p = plan_for([other], [])
+        self.assertEqual(p["actions"], [])
+        self.assertNotIn("s1", p["seen_car_wash_ids"])
 
     def test_unbackfilled_rows_are_linked(self):
         p = plan_for([row("r1", None, "가셀프", 37.5, 127.0, road_address="A 도로명", address="A 지번")],
@@ -595,8 +638,8 @@ class MergedRowsTest(unittest.TestCase):
 
 class Tier1Test(unittest.TestCase):
     def test_road_key(self):
-        self.assertEqual(road_key("부산광역시 동래구 여고로 129(사직동)"), "여고로 129")
-        self.assertEqual(road_key("부산 동래구 여고로 129"), "여고로 129")
+        self.assertEqual(road_key("부산광역시 동래구 가나로 129(사직동)"), "가나로 129")
+        self.assertEqual(road_key("부산 동래구 가나로 129"), "가나로 129")
         self.assertEqual(road_key("경기 용인시 기흥구 포은대로512번길 26 (보정동)"), "포은대로512번길 26")
         self.assertIsNone(road_key("경기도 화성시 향남읍 화리현리 230-14"))
 

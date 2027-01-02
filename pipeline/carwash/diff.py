@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from .normalize import (
     REASON_GAS_STATION,
+    REASON_NOT_SELF,
     RENAMED_SIGUNGU,
     SYNC_FIELDS,
     Normalized,
@@ -42,6 +43,9 @@ CAT_ENRICH = "보강"  # 비어 있던 메타 필드만 채움(car_wash_type 등
 PROTECTED_ALWAYS = frozenset(
     {"has_vacuum", "has_air_gun", "has_mat_wash", "has_toilet", "has_waiting", "bay_count", "price_info", "images"}
 )
+# locked_fields 에 넣는 표시. 원본의 유형·상호로는 셀프세차장인지 알 수 없지만 사람이 확인을 마친 행이라는 뜻이다.
+# '셀프 아님' 보류를 내지 않고 다른 행처럼 갱신한다. 주유소 부속 규칙과 누락·폐업 판정은 그대로 적용한다.
+SELF_CONFIRMED = "self_wash"
 # 비어 있던 값을 채우는 것만으로는 '변경'으로 세지 않는 필드
 ENRICH_ONLY_FIELDS = frozenset({"car_wash_type"})
 
@@ -231,7 +235,9 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
     # MERGED(중복 병합으로 숨긴 행)는 비교 대상에서 뺀다. 그 관리번호가 원본에 다시 보여도 되살리거나
     # 신규로 넣지 않고, 병합 대상(merged_into, 연쇄면 끝까지)이 '원본에 있음'으로 본다.
     merged_rows = [r for r in existing if _status(r) == "MERGED"]
-    live = [r for r in existing if _status(r) != "MERGED"]
+    # 숨긴 카카오 행도 뺀다. 되살리지 않을 행이라 새 원본을 중복 의심으로 막을 이유가 없다.
+    live = [r for r in existing if _status(r) != "MERGED"
+            and not ((r.get("source") or "").upper() == "KAKAO" and _status(r) != "ACTIVE")]
     alias_of = _merged_aliases(existing, merged_rows)
     public_rows = [r for r in live if (r.get("source") or "").upper() == "PUBLIC"]
     other_rows = [r for r in live if (r.get("source") or "").upper() != "PUBLIC"]
@@ -239,8 +245,11 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
     stats["existing_other"] = len(other_rows)
     stats["existing_merged"] = len(merged_rows)
 
-    src_by_ext = {r["external_id"]: r for r in norm.records}
     row_by_ext = {r["external_id"]: r for r in public_rows if r.get("external_id")}
+    src_by_ext = {r["external_id"]: r for r in norm.records}
+    # 확인을 마친 행의 원본은 셀프 필터에 걸려도 셀프세차장 원본으로 본다
+    src_by_ext.update({r["external_id"]: r for r in norm.excluded_records
+                       if _self_confirmed(row_by_ext.get(r["external_id"]), r)})
 
     matched: list[tuple[dict, dict, str]] = []  # (row, rec, how)
     for ext, row in row_by_ext.items():
@@ -271,11 +280,12 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
     owner_by_ext = {r["external_id"]: r["id"] for r in existing if r.get("external_id")}
     grid = _Grid()
     by_road, by_name = defaultdict(list), defaultdict(list)
-    for rec in rest_src + norm.excluded_records:  # 제외 규칙에 걸린 원본도 후보(같은 곳이면 '제외 규칙'으로 판정)
+    excluded_records = [r for r in norm.excluded_records if r["external_id"] not in matched_ext]
+    for rec in rest_src + excluded_records:  # 제외 규칙에 걸린 원본도 후보(같은 곳이면 '제외 규칙'으로 판정)
         grid.add(rec["lat"], rec["lng"], rec)
     # 좌표 없는 원본은 도로명·지번·전화·상호로만 견준다
     by_lot, by_phone = defaultdict(list), defaultdict(list)
-    for rec in rest_src + norm.excluded_records + norm.no_coord_records:
+    for rec in rest_src + excluded_records + norm.no_coord_records:
         by_road[road_key(rec.get("road_address"))].append(rec)
         by_lot[lot_key(rec.get("address"))].append(rec)
         by_phone[rec.get("phone")].append(rec)
@@ -351,7 +361,7 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
             stats["gone_duplicate"] += 1
             add_duplicate(row, owner)
             continue
-        if rec.get("exclude_reason"):
+        if rec.get("exclude_reason") and not _self_confirmed(row, rec):
             if _status(row) == "ACTIVE":
                 seen_ids.append(row["id"])
                 fields = {"status": "EXCLUDED"}
@@ -469,7 +479,7 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
         if dup:
             r, d = dup
             add(CAT_REVIEW, "insert", "hold", rec=rec, fields=fields,
-                reason=f"기존 행과 중복 의심: {r.get('source')} '{r.get('name')}'와 {d:.0f}m",
+                reason=f"기존 행과 중복 의심: {_row_label(r)}와 {d:.0f}m",
                 dist=d, extra={"duplicate_of": r.get("id")})
         elif far_note(rec):
             add(CAT_REVIEW, "insert", "hold", rec=rec, fields=fields, reason=f"신규지만 {far_note(rec)}")
@@ -620,6 +630,17 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
 def _sido_from_address(row: dict) -> str | None:
     addr = clean_text(row.get("road_address")) or clean_text(row.get("address")) or ""
     return addr.split(" ")[0] if addr else None
+
+
+def _self_confirmed(row: dict | None, rec: dict) -> bool:
+    return (row is not None and SELF_CONFIRMED in (row.get("locked_fields") or [])
+            and rec.get("exclude_reason") == REASON_NOT_SELF)
+
+
+def _row_label(row: dict) -> str:
+    """보류 사유에 적을 기존 행 이름. 사유는 공개 저장소의 PR 에 실리므로 카카오에서 온 상호는 적지 않는다."""
+    source = (row.get("source") or "").upper()
+    return f"{source} 행" if source == "KAKAO" else f"{source} '{row.get('name')}'"
 
 
 def _status(row: dict) -> str:

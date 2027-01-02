@@ -1,6 +1,6 @@
 """[2 정리] 원본 레코드 → 정규화 레코드.
 
-진단 보고서 4-3 의 기존 규칙(scripts/collect_public_api.py, import_public_to_supabase.py)을 그대로 재현하고
+진단 보고서 4-3 의 기존 규칙(scripts/collect_public_api.py 와 2026-03 첫 적재 스크립트)을 그대로 재현하고
 공백·전화·운영시간 형식을 정규화한다. 개인정보 컬럼(대표자명 RPRSV_NM)은 여기서 버린다.
 """
 from __future__ import annotations
@@ -167,6 +167,19 @@ def _shared_coords(items: list[dict]) -> set[tuple[float, float]]:
     return {c for c, r in roads.items() if len(r) >= SHARED_COORD_MIN_ROADS}
 
 
+def fill_region(addr: str | None, sido: str | None, sigungu: str | None) -> str | None:
+    """시도 없이 적힌 주소('용봉동 12-3', '고성군 거류면 …') 앞을 원본의 시도·시군구 칸으로 채운다.
+    길이나 지번이 있고 첫 낱말이 길·동 이름이나 그 시군구일 때만 채운다. 그 밖(깨진 시도 이름 등)은 그대로 둔다."""
+    if not addr or not sido_key(sido) or not sigungu or sido_key(addr) or not (road_key(addr) or lot_key(addr)):
+        return addr
+    head, parts = addr.split(" ")[0], sigungu.split(" ")
+    if head in parts:
+        return " ".join([sido, *parts[:parts.index(head)], addr])
+    if any(len(name) > 2 and head.startswith(name) for name in _SIDO) or not re.search(r"(?:읍|면|동|리|가|로|길)$", head):
+        return addr
+    return f"{sido} {sigungu} {addr}"
+
+
 def normalize_item(item: dict, *, exclude_gas_station: bool = True) -> tuple[dict | None, str | None]:
     """원본 1건 → (레코드, 제외 사유).
     포함: (레코드, None). 셀프 필터 제외·좌표 없음: (레코드, 사유) — 기존 행 매칭용. 상호 없음: (None, 사유).
@@ -180,9 +193,9 @@ def normalize_item(item: dict, *, exclude_gas_station: bool = True) -> tuple[dic
         reason = REASON_GAS_STATION
     elif not is_self_wash(item, exclude_gas_station=False):
         reason = REASON_NOT_SELF
-    road = clean_text(item.get("LCTN_ROAD_NM_ADDR"))
-    lot = clean_text(item.get("LCTN_LOTNO_ADDR"))
-    sgg = clean_text(item.get("SGG_NM"))
+    sido, sgg = clean_text(item.get("CTPV_NM")), clean_text(item.get("SGG_NM"))
+    road = fill_region(clean_text(item.get("LCTN_ROAD_NM_ADDR")), sido, sgg)
+    lot = fill_region(clean_text(item.get("LCTN_LOTNO_ADDR")), sido, sgg)
     record = {
         "external_id": clean_text(item.get("MNG_NO")),
         "name": name,
@@ -194,7 +207,7 @@ def normalize_item(item: dict, *, exclude_gas_station: bool = True) -> tuple[dic
         "open_hours": format_open_hours(item.get("WKDY_OPER_BGNG_TM"), item.get("WKDY_OPER_END_TM")),
         "car_wash_type": clean_text(item.get("CWS_TYPE")),
         # 아래는 리포트·메타용(동기화 대상 아님)
-        "sido": clean_text(item.get("CTPV_NM")),
+        "sido": sido,
         "sigungu": sgg,
         "lot_missing": lot is None,  # address 가 시군구·도로명으로 대신 채워짐
         "source_modified_at": clean_text(item.get("LAST_MDFCN_PNT")),

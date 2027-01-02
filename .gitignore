@@ -58,3 +58,6 @@ node_modules/
 
 # 세차장 파이프라인 작업 디렉터리(원본 수집본·DB 내보내기)
 /work/
+
+# 중복 후보 CSV에는 공공데이터가 아닌 상호·주소·전화가 섞일 수 있다
+data/carwash/dedupe/**/*.csv

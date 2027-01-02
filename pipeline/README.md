@@ -31,6 +31,7 @@
 - 사라진 행과 같은 곳(도로명·상호)이 이미 다른 관리번호 행으로 있으면 폐업이 아니라 중복이다. `merge_car_wash` 로 병합해야 리뷰·즐겨찾기가 옮겨진다.
 - 자동 폐업이 기존 행의 2.5%(10곳 이하는 예외)를 넘으면 폐업만 전부 보류한다. 신규·변경은 원본에 있는 행이라 누락의 영향을 받지 않는다. 보류한 곳은 다음 달에도 다시 세어져 저절로 풀리지 않는다. 사람이 확인하고 `decide` 로 승인해야 하며, 방법은 그달 보고서에 나온다.
 - 같은 곳 판정의 지역은 시도+시군구를 단어 단위로 비교한다(예전 시도 이름·줄임말과 2026-07 에 바뀐 인천 구 이름은 맞춰 봄). 관리번호의 지자체 코드가 같으면 주소에 시군구가 없어도 같은 시군구로 본다. 도로명은 '중앙로 131번길 15'와 '중앙로131번길 15'를 같게 본다.
+- 시도 없이 길·동 이름이나 시군구로 시작하는 주소는 원본의 시도·시군구 칸(`CTPV_NM`, `SGG_NM`)으로 앞을 채운다. 앱은 주소 첫 낱말로 지역을 나눈다. 시도 이름이 깨져 있으면 그대로 둔다.
 - 좌표 없는 원본도 도로명·지번·전화·상호로 견준다. 사라진 행과 맞으면 폐업·누락 기록 대신 보류한다. 같은 도로명에 상호만 다른 세차장이 있어도 폐업을 보류한다. 좌표 없는 원본이 10%를 넘으면 중단.
 - 신규 좌표가 시군구 원본 좌표의 중앙값에서 자치구 15km, 시·군 30km 넘게 떨어지면 보류한다.
 - 도로명이 실제로 바뀌거나, 도로명 칸에 옛 지번이 든 채 지번만 고쳐지면 보류한다.
@@ -40,6 +41,9 @@
 - 기존 DB 를 다 읽지 못하면(행 수 불일치·0건) 중단한다. 이미 반영된 release id 로는 비교를 만들지 않는다. 롤백한 release 를 다시 반영할 때도 새 id(예: `2027-01-2`)를 쓴다.
 - 실행 산출물과 PR 은 공개된다. 앱 제보는 종류별 건수만 담고, 미공개 사용자 등록 행은 담지 않는다.
 - 보호 필드: `has_*`, `bay_count`, `price_info`, `images` 는 절대 쓰지 않는다. 행별 `locked_fields` 에 적힌 필드도 덮어쓰지 않는다.
+- 셀프세차장인지 사람이 확인한 행은 `locked_fields` 에 `self_wash` 를 넣는다. 매달 나오던 '셀프 아님' 보류가 나오지 않고 값은 계속 갱신된다. 관리번호가 바뀌어도 이어진다. 주유소 부속 규칙과 누락·폐업 판정은 그대로 적용한다.
+  `update infowash.car_wash set locked_fields = array_append(locked_fields, 'self_wash') where id = '<id>' and not 'self_wash' = any(locked_fields);` (오너 승인 후)
+- `source` 가 `PUBLIC` 이 아닌 행은 누락·폐업으로 세지 않는다. 상가정보에서 온 행(`SBIZ`)은 분기 자료로 따로 확인해야 한다.
 
 ## 명령
 ```sh
@@ -68,6 +72,12 @@ python -m unittest discover -s pipeline/tests -t .    # PG_DSN 이 있으면 SQL
 4. ② `prep-dedupe` 의 `dedupe.sql` (high 만 실행문, review 는 주석 — 검토 후)
 5. diff PR 승인(머지) → apply
 
+## 카카오에서 온 행
+카카오 장소 자료는 더 받지 않고, 남은 행은 앱에서 숨긴다. 숨긴 행이 다시 보이지 않게 하는 장치는 둘이다(운영 적용은 오너 승인 후).
+
+1. `supabase/migrations/20270103000000_carwash_keep_kakao_hidden.sql`: 롤백은 카카오 행을 건드리지 않고, 공공 행에서 지운 카카오 전화·도로명도 다시 넣지 않는다. 병합 취소는 카카오 행을 `HIDDEN` 으로 되돌린다. 롤백은 `locked_fields` 에 적힌 칸도 되돌리지 않는다.
+2. `supabase/manual/carwash_no_visible_kakao.sql`: 보이는 카카오 행을 DB 가 거절한다. 카카오 행 정리가 끝난 뒤에만 적용할 수 있다. 적용 순서는 파일 머리에 있다.
+
 ## 중복 병합 되돌리기
 `prep-dedupe --tier1` 의 `apply.sql` 은 병합 직전 상태를 `infowash_backup` 에 복사한다. `car_wash` 는 행 전체, `review`·`favorite`·`report` 는 `id` 와 `car_wash_id` 만이다. 이용자의 글과 계정 식별값은 복사하지 않는다. 계정을 삭제해도 복사본에 남기 때문이다.
 
@@ -95,7 +105,7 @@ python -m unittest discover -s pipeline/tests -t .    # PG_DSN 이 있으면 SQL
          has_toilet = b.has_toilet, has_waiting = b.has_waiting, images = b.images
     from infowash_backup.car_wash_:suffix b, infowash.car_wash_merge_log l
    where l.batch = ':batch' and l.unmerged_at is null and c.id = l.keep_id and b.id = l.keep_id;
-  update infowash.car_wash c set status = b.status, merged_into = b.merged_into, closed_at = b.closed_at,
+  update infowash.car_wash c set status = case when b.source = 'KAKAO' then 'HIDDEN' else b.status end, merged_into = b.merged_into, closed_at = b.closed_at,
          kakao_id = b.kakao_id
     from infowash_backup.car_wash_:suffix b, infowash.car_wash_merge_log l
    where l.batch = ':batch' and l.unmerged_at is null and c.id = l.drop_id and b.id = l.drop_id;
