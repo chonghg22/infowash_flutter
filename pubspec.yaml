@@ -30,7 +30,6 @@ dependencies:
   geolocator: 14.0.1
   # 5.2.1 미만은 위치를 요청할 때마다 메인 스레드가 멈출 수 있다(ANR).
   geolocator_android: ^5.2.1
-  permission_handler: ^11.3.1
 
   # Image
   cached_network_image: ^3.4.1
