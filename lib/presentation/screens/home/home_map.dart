@@ -23,12 +23,16 @@ final homeMapBuilderProvider = Provider<HomeMapBuilder>(
     required onMapLoaded,
     required onMapTapped,
   }) =>
-      NaverMap(
-        options: options,
-        onMapReady: onMapReady,
-        onCameraChange: onCameraChange,
-        onCameraIdle: onCameraIdle,
-        onMapLoaded: onMapLoaded,
-        onMapTapped: (_, __) => onMapTapped(),
+      // 지도 위에 Flutter가 쓰는 글자는 축척뿐이다. 정해진 칸에 그려서, 글자 크기를
+      // 키우면 칸을 넘친다.
+      MediaQuery.withNoTextScaling(
+        child: NaverMap(
+          options: options,
+          onMapReady: onMapReady,
+          onCameraChange: onCameraChange,
+          onCameraIdle: onCameraIdle,
+          onMapLoaded: onMapLoaded,
+          onMapTapped: (_, __) => onMapTapped(),
+        ),
       ),
 );
