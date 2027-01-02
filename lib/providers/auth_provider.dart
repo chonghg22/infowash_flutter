@@ -118,6 +118,13 @@ bool _isLoginCancelled(Object error) =>
     error.code == 'access_denied' &&
     error.statusCode == null;
 
+/// Apple이 까닭을 알려 주지 않고 로그인을 끝냈는지.
+///
+/// 기기에 Apple 계정이 없어서 뜬 안내를 닫아도 이렇게 온다. 다른 실패와 가를 값이
+/// 없어 취소로 보지 않고, 사용자가 확인할 수 있는 것을 알린다.
+bool isAppleLoginUnfinished(Object? error) =>
+    error is PlatformException && error.code == 'unknown';
+
 // ── 계정 삭제 결과 ────────────────────────────────────────────────────────────
 /// [error]가 없으면 계정은 지워졌다. 나머지는 로그인 수단의 연결이 어떻게 됐는지다.
 typedef DeleteResult = ({
