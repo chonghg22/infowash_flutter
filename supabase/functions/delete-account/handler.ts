@@ -16,8 +16,8 @@ const TABLES = [
 type Failure = { message: string } | null;
 
 export interface Deps {
-  /** JWT의 주인. 확인되지 않으면 null. */
-  getUserId(token: string): Promise<string | null>;
+  /** JWT의 주인. 확인되지 않으면 null. appleSub는 Apple로 로그인한 적이 있을 때만 있다. */
+  getUser(token: string): Promise<{ id: string; appleSub?: string } | null>;
   /** 저장소가 기록한 소유자가 uid인 review-images 객체 경로(최대 limit개). */
   listOwnedPhotos(
     uid: string,
@@ -33,6 +33,8 @@ export interface Deps {
   usedElsewhere(uid: string): Promise<{ data: boolean | null; error: Failure }>;
   /** 다시 확인하고, 다른 앱이 쓰지 않을 때만 로그인 계정을 지운다. 'deleted' 또는 'kept'. */
   finishAccount(uid: string): Promise<{ data: string | null; error: Failure }>;
+  /** Apple 연결 끊기. 서버에 Apple 키가 없으면 null. */
+  revokeApple: ((code: string, sub: string) => Promise<void>) | null;
   log(message: string): void;
   logError(message: string): void;
 }
@@ -87,6 +89,38 @@ async function removeOwnedPhotos(deps: Deps, uid: string): Promise<number> {
   throw new StepError('storage', '사진이 너무 많아 한 번에 끝내지 못함');
 }
 
+/** 앱이 삭제 직전에 Apple에서 받은 인증 코드. 앱 1.0.1과 카카오 사용자는 본문 없이 부른다. */
+async function readAppleCode(req: Request): Promise<string | null> {
+  try {
+    const code = (await req.json())?.apple_code;
+    return typeof code === 'string' && code.length > 0 && code.length <= 2048 ? code : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Apple 연결을 끊고 결과를 한 단어로 준다. 계정을 지운 뒤에 부르므로 예외를 던지지 않는다.
+ * 다른 앱이 쓰는 로그인 계정이면 끊지 않는다. 그 앱의 로그인까지 풀릴 수 있다.
+ */
+async function unlinkApple(
+  deps: Deps,
+  account: string,
+  code: string | null,
+  sub: string,
+): Promise<string> {
+  if (account === 'kept') return 'kept';
+  if (!deps.revokeApple) return 'no_key';
+  if (!code) return 'no_code';
+  try {
+    await deps.revokeApple(code, sub);
+    return 'revoked';
+  } catch (e) {
+    deps.logError(`delete-account apple 실패: ${e instanceof Error ? e.message : e}`);
+    return 'failed';
+  }
+}
+
 export async function handleDeleteAccount(
   req: Request,
   deps: Deps,
@@ -104,8 +138,10 @@ export async function handleDeleteAccount(
 
   let uid: string | null = null;
   try {
-    uid = await deps.getUserId(token);
-    if (!uid) return json(401, { error: 'invalid_token' });
+    const user = await deps.getUser(token);
+    if (!user) return json(401, { error: 'invalid_token' });
+    uid = user.id;
+    const appleCode = user.appleSub ? await readAppleCode(req) : null;
 
     // 확인할 수 없으면 아무것도 지우기 전에 멈춘다. 자료를 지운 뒤에 막히면
     // 사용자에게는 실패로 보이는데 되돌릴 수도, 끝낼 수도 없다.
@@ -134,9 +170,18 @@ export async function handleDeleteAccount(
       throw new StepError('delete_auth_user', '알 수 없는 응답');
     }
 
-    deps.log(`delete-account 완료 uid=${uid} photos=${photos} account=${account}`);
+    // 코드는 한 번만 쓸 수 있으므로 다 지운 뒤에 쓴다. 앞에서 실패하면 앱이 새로 받아 온다.
+    const apple = user.appleSub ? await unlinkApple(deps, account, appleCode, user.appleSub) : null;
+
+    deps.log(
+      `delete-account 완료 uid=${uid} photos=${photos} account=${account}${apple ? ` apple=${apple}` : ''}`,
+    );
     // 앱 1.0.1은 상태 200만 본다. login_kept는 다음 버전이 안내 문구를 고를 때 쓴다.
-    return json(200, account === 'kept' ? { ok: true, login_kept: true } : { ok: true });
+    return json(200, {
+      ok: true,
+      ...(account === 'kept' && { login_kept: true }),
+      ...(apple === 'revoked' && { apple_revoked: true }),
+    });
   } catch (e) {
     const step = e instanceof StepError ? e.step : 'unexpected';
     const message = e instanceof Error ? e.message : String(e);

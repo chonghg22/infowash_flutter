@@ -32,6 +32,34 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
     (Icons.block, '차단 목록', '이 기기에서 차단한 작성자'),
   ];
 
+  /// 연결을 직접 끊는 곳(https://support.apple.com/ko-kr/102571)
+  static const _appleSettings = '설정 > 내 이름 > Apple로 로그인';
+
+  /// Apple 확인을 닫았거나 실패했을 때. Apple 계정을 확인할 수 없는 사람도 계정은 지울 수 있어야 한다.
+  Future<bool> _deleteWithoutApple() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Apple 확인 없이 삭제할까요?'),
+        content: const Text(
+          '계정과 데이터는 삭제되지만 Apple 연결은 남습니다. 연결은 $_appleSettings에서 끊을 수 있습니다.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('그만두기'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: AppTheme.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('그대로 삭제'),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
   Future<void> _confirmAndDelete() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -64,9 +92,27 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
     final blocks = ref.read(blockListProvider.notifier);
     final favorites = ref.read(favoriteProvider.notifier);
 
+    final auth = ref.read(authNotifierProvider.notifier);
+    final usesApple = ref.read(loginProvidersProvider).contains('apple');
+
     setState(() => _deleting = true);
-    final error =
-        await ref.read(authNotifierProvider.notifier).deleteAccount();
+    String? appleCode;
+    if (usesApple && appleLoginAvailable) {
+      try {
+        appleCode = await auth.appleCodeForDeletion();
+      } catch (e) {
+        // 기기에 Apple 계정이 없을 때도 여기로 온다. 로그인하고 다시 올 수 있게 묻는다.
+        debugPrint('Apple 확인 실패: ${e.runtimeType}');
+      }
+      if (!mounted) return;
+      if (appleCode == null && !await _deleteWithoutApple()) {
+        if (mounted) setState(() => _deleting = false);
+        return;
+      }
+      if (!mounted) return;
+    }
+    final (:error, :appleRevoked, :loginKept) =
+        await auth.deleteAccount(appleCode: appleCode);
 
     if (error == null) {
       // 이 기기에만 있는 데이터도 안내한 대로 지운다. 실패해도 계정은 이미 지워졌다.
@@ -79,8 +125,17 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
         }
       }
       router.go(AppRoutes.home);
+      const done = '인포워시에 저장된 계정 정보를 삭제했습니다.';
       messenger.showSnackBar(
-        const SnackBar(content: Text('인포워시에 저장된 계정 정보를 삭제했습니다.')),
+        !usesApple || appleRevoked
+            ? const SnackBar(content: Text(done))
+            : SnackBar(
+                // 연결을 끊으면 다른 앱의 로그인이 풀릴 수 있어 끊으라고 하지 않는다.
+                content: Text(loginKept
+                    ? '$done 운영팀의 다른 앱에서 쓰고 있어 로그인 계정과 Apple 연결은 남겼습니다.'
+                    : '$done Apple 연결은 남아 있습니다. $_appleSettings에서 끊을 수 있습니다.'),
+                duration: const Duration(seconds: 10),
+              ),
       );
       return;
     }
@@ -99,6 +154,10 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
   Widget build(BuildContext context) {
     final nickname = ref.watch(userNicknameProvider).valueOrNull ?? '사용자';
     final theme = Theme.of(context);
+    final providers = ref.watch(loginProvidersProvider);
+    final usesApple = providers.contains('apple');
+    final usesKakao = !usesApple || providers.contains('kakao');
+    final account = [if (usesKakao) '카카오', if (usesApple) 'Apple'].join('나 ');
 
     return Scaffold(
       appBar: AppBar(title: const Text('계정 삭제')),
@@ -138,9 +197,10 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
             const SizedBox(height: 16),
             Text(
               '• 세차장 정보(지도·목록)는 로그인 없이 계속 이용할 수 있습니다.\n'
-              '• 같은 카카오 계정으로 운영팀의 다른 앱도 쓰고 있으면 인포워시 자료만 지우고, '
+              '${usesApple && appleLoginAvailable ? '• 삭제하기 전에 Apple 계정을 한 번 더 확인합니다. Apple 연결을 끊는 데만 씁니다.\n' : ''}'
+              '• 같은 $account 계정으로 운영팀의 다른 앱도 쓰고 있으면 인포워시 자료만 지우고, '
               '그 앱에서 쓰는 로그인 계정은 남깁니다.\n'
-              '• 같은 카카오 계정으로 다시 로그인하면 새 프로필로 시작합니다.',
+              '• 같은 $account 계정으로 다시 로그인하면 새 프로필로 시작합니다.',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: AppTheme.textSecondary, height: 1.6),
             ),
@@ -179,15 +239,17 @@ class _AccountDeleteScreenState extends ConsumerState<AccountDeleteScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            Center(
-              child: TextButton(
-                onPressed: () => launchUrl(
-                  Uri.parse(AppConstants.accountDeletionUrl),
-                  mode: LaunchMode.externalApplication,
+            // 웹 삭제 화면은 카카오 로그인만 받는다.
+            if (usesKakao)
+              Center(
+                child: TextButton(
+                  onPressed: () => launchUrl(
+                    Uri.parse(AppConstants.accountDeletionUrl),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                  child: const Text('앱 없이 삭제 요청하기 (웹 안내)'),
                 ),
-                child: const Text('앱 없이 삭제 요청하기 (웹 안내)'),
               ),
-            ),
           ],
         ),
       ),

@@ -12,6 +12,7 @@
 - **리뷰 시스템** — 청결도/시설/가격 3가지 항목 별점 + 텍스트 리뷰 + 사진 첨부(최대 2장)
 - **즐겨찾기** — 로컬 저장 기반 오프라인 즐겨찾기
 - **카카오 로그인** — OAuth PKCE 플로우 기반 소셜 로그인
+- **Apple 로그인** — iPhone과 iPad에만 있음
 - **정보 수정 제안/신고** — 사용자가 잘못된 정보를 신고하거나 수정 제안 가능
 
 ## 기술 스택
@@ -114,6 +115,8 @@ flutter build ios --simulator --debug --dart-define-from-file=.env
 - 네이버 지도 SDK는 `Package.resolved`에서 3.23.0으로 고정합니다. 3.24.3은 iOS 15 이상만 지원해 `flutter_naver_map` 1.4.4와 함께 빌드되지 않습니다.
 - 키는 모두 위의 `.env`에서 읽습니다. `ios/` 안에는 키를 쓰지 않습니다.
 - 카카오 로그인은 앱 안의 인증 창(`ios/Runner/WebLogin.swift`)에서 하고 `io.supabase.infowash://login-callback`으로 돌아옵니다. 이 주소는 인증 창에만 넘기고 `Info.plist`에는 등록하지 않습니다.
+- Apple 로그인은 `ios/Runner/AppleLogin.swift`가 기본 인증 창을 띄우고, 받은 값을 Supabase에 넘깁니다. 이름과 이메일은 요청하지 않습니다. 시뮬레이터 빌드는 서명 없이 되지만, 실제 로그인은 App ID와 Supabase의 Apple 설정이 있어야 됩니다.
+- Apple 계정을 지울 때 연결을 끊으려면 `delete-account` 함수에 `INFOWASH_APPLE_TEAM_ID`, `INFOWASH_APPLE_KEY_ID`, `INFOWASH_APPLE_PRIVATE_KEY`를 비밀값으로 넣습니다. 없으면 계정만 지웁니다.
 - 실제 기기 설치와 App Store 업로드에는 Xcode에서 서명 팀을 골라야 합니다.
 
 ### 3. 코드 생성

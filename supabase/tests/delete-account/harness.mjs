@@ -13,9 +13,11 @@ registerHooks({
 });
 
 let handler;
+/** 함수 비밀값. Apple 키는 넣은 시험에만 있다. */
+export const env = {};
 globalThis.Deno = {
   serve: (h) => { handler = h; },
-  env: { get: (k) => `fake-${k}` },
+  env: { get: (k) => (k.startsWith('SUPABASE_') ? `fake-${k}` : env[k]) },
 };
 
 await import(new URL('../../functions/delete-account/index.ts', import.meta.url).href);
@@ -26,6 +28,7 @@ export const publicUrl = (path, bucket = 'review-images') => `${HOST}/public/${b
 export class FakeSupabase {
   constructor() {
     this.users = new Set();
+    this.identities = {};        // 사용자 id → 로그인 수단
     this.objects = [];           // { bucket, name, owner_id, owner }
     this.tables = { review: [], favorite: [], report: [], user_profile: [] };
     this.otherApps = {};         // 다른 앱 표 → 가입한 사용자 id. 계정이 지워지면 함께 지워진다(CASCADE)
@@ -84,7 +87,7 @@ export class FakeSupabase {
           }
           const id = token.replace(/^jwt-/, '');
           return self.users.has(id)
-            ? { data: { user: { id } }, error: null }
+            ? { data: { user: { id, identities: self.identities[id] } }, error: null }
             : { data: { user: null }, error: { message: 'bad jwt', status: 403 } };
         },
         admin: {
@@ -152,10 +155,10 @@ export class FakeSupabase {
   }
 
   /** 앱 1.0.1의 client.functions.invoke('delete-account')와 같은 호출: 본문 없는 POST + JWT */
-  async call(uid, { method = 'POST', headers = { Authorization: `Bearer jwt-${uid}` } } = {}) {
+  async call(uid, { method = 'POST', headers = { Authorization: `Bearer jwt-${uid}` }, body } = {}) {
     globalThis.__createClient = () => this.client();
     console.log = console.error = (m) => this.logs.push(String(m));
-    const res = await handler(new Request('https://fake/functions/v1/delete-account', { method, headers }));
+    const res = await handler(new Request('https://fake/functions/v1/delete-account', { method, headers, body }));
     const text = await res.text();
     return { status: res.status, body: text.startsWith('{') ? JSON.parse(text) : text, headers: res.headers };
   }
