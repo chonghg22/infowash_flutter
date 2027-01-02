@@ -231,7 +231,9 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
     # MERGED(중복 병합으로 숨긴 행)는 비교 대상에서 뺀다. 그 관리번호가 원본에 다시 보여도 되살리거나
     # 신규로 넣지 않고, 병합 대상(merged_into, 연쇄면 끝까지)이 '원본에 있음'으로 본다.
     merged_rows = [r for r in existing if _status(r) == "MERGED"]
-    live = [r for r in existing if _status(r) != "MERGED"]
+    # 숨긴 카카오 행도 뺀다. 되살리지 않을 행이라 새 원본을 중복 의심으로 막을 이유가 없다.
+    live = [r for r in existing if _status(r) != "MERGED"
+            and not ((r.get("source") or "").upper() == "KAKAO" and _status(r) != "ACTIVE")]
     alias_of = _merged_aliases(existing, merged_rows)
     public_rows = [r for r in live if (r.get("source") or "").upper() == "PUBLIC"]
     other_rows = [r for r in live if (r.get("source") or "").upper() != "PUBLIC"]
@@ -469,7 +471,7 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
         if dup:
             r, d = dup
             add(CAT_REVIEW, "insert", "hold", rec=rec, fields=fields,
-                reason=f"기존 행과 중복 의심: {r.get('source')} '{r.get('name')}'와 {d:.0f}m",
+                reason=f"기존 행과 중복 의심: {_row_label(r)}와 {d:.0f}m",
                 dist=d, extra={"duplicate_of": r.get("id")})
         elif far_note(rec):
             add(CAT_REVIEW, "insert", "hold", rec=rec, fields=fields, reason=f"신규지만 {far_note(rec)}")
@@ -620,6 +622,12 @@ def compute_plan(existing: list[dict], norm: Normalized, *, release_id: str, opt
 def _sido_from_address(row: dict) -> str | None:
     addr = clean_text(row.get("road_address")) or clean_text(row.get("address")) or ""
     return addr.split(" ")[0] if addr else None
+
+
+def _row_label(row: dict) -> str:
+    """보류 사유에 적을 기존 행 이름. 사유는 공개 저장소의 PR 에 실리므로 카카오에서 온 상호는 적지 않는다."""
+    source = (row.get("source") or "").upper()
+    return f"{source} 행" if source == "KAKAO" else f"{source} '{row.get('name')}'"
 
 
 def _status(row: dict) -> str:

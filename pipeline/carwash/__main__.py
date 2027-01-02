@@ -109,7 +109,11 @@ def cmd_export(a):
     c = Client.from_env()
     rows = export_existing(c)
     # 이 파일은 공개 저장소의 실행 산출물로 올라간다. 앱 사용자가 올린 미공개 행은 담지 않는다.
-    rows = [r for r in rows if (r.get("source") or "").upper() in ("PUBLIC", "KAKAO") or r.get("status") == "ACTIVE"]
+    # 카카오에서 온 행은 앱에 보이는 것만 중복 비교에 쓴다. 숨기거나 병합한 행은 담지 않고, 전화는 비교에 쓰지 않아 뺀다.
+    def is_kakao(r):
+        return (r.get("source") or "").upper() == "KAKAO"
+    rows = [{**r, "phone": None} if is_kakao(r) else r for r in rows
+            if r.get("status") == "ACTIVE" or (r.get("source") or "").upper() == "PUBLIC"]
     releases = export_releases(c)
     _dump_json({"rows": rows, "releases": releases}, a.out)
     print(f"car_wash {len(rows)} rows, 반영된 release {None if releases is None else len(releases)} → {a.out}")

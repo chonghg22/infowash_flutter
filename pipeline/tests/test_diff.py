@@ -481,6 +481,24 @@ class DiffTest(unittest.TestCase):
         p = plan_for([kakao], [src("A", "가셀프", 37.5001, 127.0)])
         (a,) = by_cat(p)["확인 필요"]
         self.assertEqual((a["op"], a["decision"], a["duplicate_of"]), ("insert", "hold", "k1"))
+        self.assertNotIn("가셀프세차장", a["reason"])  # 사유는 공개 PR 에 실린다
+        self.assertIn("KAKAO 행", a["reason"])
+        p = plan_for([{**kakao, "source": "SBIZ"}], [src("A", "가셀프", 37.5001, 127.0)])
+        self.assertIn("SBIZ '가셀프세차장'", by_cat(p)["확인 필요"][0]["reason"])
+
+    def test_hidden_kakao_row_does_not_block_new(self):
+        for status in ("HIDDEN", "MERGED"):
+            kakao = row("k1", None, "가셀프세차장", 37.5, 127.0, source="KAKAO", status=status)
+            p = plan_for([kakao], [src("A", "가셀프", 37.5001, 127.0)])
+            (a,) = p["actions"]
+            self.assertEqual((a["category"], a["op"], a["decision"]), ("신규", "insert", "apply"))
+
+    def test_other_source_is_never_closed(self):
+        """상가정보 등 행안부 원본이 아닌 행은 원본에 없어도 누락·폐업으로 세지 않는다."""
+        other = row("s1", "SBIZ:1", "가셀프", 37.5, 127.0, source="SBIZ", source_missing_months=5)
+        p = plan_for([other], [])
+        self.assertEqual(p["actions"], [])
+        self.assertNotIn("s1", p["seen_car_wash_ids"])
 
     def test_unbackfilled_rows_are_linked(self):
         p = plan_for([row("r1", None, "가셀프", 37.5, 127.0, road_address="A 도로명", address="A 지번")],

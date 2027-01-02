@@ -40,7 +40,9 @@ class ExportTest(unittest.TestCase):
 
     def test_public_artifact_has_no_user_content(self):
         client = FakeClient({
-            "car_wash": [car(1), car(2, source="USER", status="PENDING", name="미공개"), car(3, source="KAKAO")],
+            "car_wash": [car(1), car(2, source="USER", status="PENDING", name="미공개"), car(3, source="KAKAO", phone="02-1-2"),
+                         car(4, source="KAKAO", status="HIDDEN"), car(5, source="KAKAO", status="MERGED"),
+                         car(6, status="MERGED"), car(7, source="SBIZ")],
             "data_release": [{"id": "2026-12", "applied_at": "2026-12-02T00:00:00+00:00", "collected_at": None}],
             "report": [{"id": "r1", "type": "UPDATE"}, {"id": "r2", "type": "UPDATE"}],
         })
@@ -49,7 +51,8 @@ class ExportTest(unittest.TestCase):
             ex, rep = os.path.join(d, "e.json"), os.path.join(d, "r.json")
             cli.main(["export", "--out", ex, "--reports-out", rep])
             data = json.load(open(ex, encoding="utf-8"))
-            self.assertEqual([r["id"] for r in data["rows"]], ["0001", "0003"])
+            self.assertEqual([r["id"] for r in data["rows"]], ["0001", "0003", "0006", "0007"])
+            self.assertIsNone(data["rows"][1]["phone"])
             self.assertEqual(data["releases"][0]["id"], "2026-12")
             self.assertEqual(json.load(open(rep, encoding="utf-8")), {"UPDATE": 2})
 
